@@ -443,7 +443,7 @@ function renderTopicPage({ topic, sites, allMatches, updatedDate }) {
   const year = updatedDate.slice(0, 4);
   const canonical = `${ORIGIN}/${topic.slug}/`;
   const title = `${year} ${topic.label}推荐：${allMatches.length} 家 API 中转站对比｜中转站排行`;
-  const description = `${year} ${topic.label}专题，共找到 ${allMatches.length} 家相关 AI API 中转服务。对比综合排名、在线率、延迟、模型覆盖、支付和服务政策，并提供模型验证、费用复算与接入建议。`;
+  const description = `${year} ${topic.label}推荐与对比：共收录 ${allMatches.length} 家公开资料提及 ${topic.short} 的 AI API 中转服务，按综合排名展示在线率、延迟、模型覆盖、支付方式和服务政策。接入前建议${topic.focus[0]}、${topic.focus[1]}，并先小额测试再长期使用。`;
   const faq = topicFaq(topic);
   const stats = topicStats(allMatches);
   const jsonLd = topicStructuredData({ topic, canonical, title, description, sites, totalMatches: allMatches.length, updatedDate });
@@ -489,7 +489,7 @@ function renderPage({ page, totalPages, sites, allSites, updatedDate }) {
     : `${year} AI 中转站排行榜第 ${page} 页：排名 ${first}–${last}｜中转站排行`;
   const description = page === 1
     ? `${year} AI 中转站排行榜，收录 ${allSites.length} 家 GPT 中转站、Claude 中转站、Gemini 中转站、GLM 中转站、Codex、DeepSeek、Grok、MiniMax、Qwen 与 Kimi API 服务，提供排名、选择指南和常见问题。`
-    : `${year} AI 中转站排行榜第 ${page} 页，展示综合排名 ${first}–${last} 的 ${sites.length} 家 API 中转服务及在线率、延迟、模型、支付和服务政策。`;
+    : `${year} AI 中转站排行榜第 ${page} 页：按综合排名列出第 ${first}–${last} 名共 ${sites.length} 家 GPT、Claude、Gemini、GLM、DeepSeek 等 API 中转服务，逐一展示在线率、响应延迟、支持模型数量、充值支付方式和服务政策，方便横向比较，筛选稳定且价格透明的 AI 中转站。`;
   const previous = page > 1 ? `${ORIGIN}${pagePath(page - 1)}` : "";
   const next = page < totalPages ? `${ORIGIN}${pagePath(page + 1)}` : "";
   const jsonLd = structuredData({ page, canonical, title, description, sites, totalSites: allSites.length, updatedDate });
@@ -563,6 +563,12 @@ function verifyPages(pages, totalSites) {
   });
 }
 
+function verifyMetaDescription(html, label) {
+  const description = html.match(/<meta name="description" content="([^"]+)"/)?.[1] || "";
+  const length = Array.from(description).length;
+  if (length < 110 || length > 170) throw new Error(`${label} meta description 长度应为 110–170 字符，当前 ${length}`);
+}
+
 function verifyDatasetStructuredData(homeHtml) {
   const jsonLd = JSON.parse(homeHtml.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)?.[1] || "");
   const dataset = jsonLd["@graph"]?.find((entry) => entry["@type"] === "Dataset");
@@ -623,6 +629,8 @@ async function main() {
   verifyPages(pages, sites.length);
   verifyDatasetStructuredData(pages[0]);
   verifyTopicPages(topicPages);
+  pages.forEach((html, index) => verifyMetaDescription(html, `第 ${index + 1} 页`));
+  topicPages.forEach(({ topic, html }) => verifyMetaDescription(html, topic.label));
   if (CHECK_ONLY) {
     process.stdout.write(`检查通过：${totalPages} 个榜单分页、${topicPages.length} 个关键词专题，${sites.length} 家站点\n`);
     return;

@@ -5,6 +5,7 @@
   "scripts": {
     "build": "node scripts/generate-static-page.mjs",
     "sync": "node scripts/generate-static-page.mjs --sync",
+    "indexnow": "node scripts/indexnow.mjs",
     "check": "node --check app.js && node --check scripts/generate-static-page.mjs && node scripts/generate-static-page.mjs --check"
   }
 }

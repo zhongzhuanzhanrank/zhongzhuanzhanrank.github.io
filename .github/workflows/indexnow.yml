@@ -1,0 +1,31 @@
+name: Submit URLs to IndexNow
+
+on:
+  schedule:
+    - cron: "41 3 * * *"   # 每天 UTC 03:41（北京时间 11:41），排在 02:17 的数据同步与 Pages 部署之后
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: indexnow
+  cancel-in-progress: false
+
+jobs:
+  submit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Submit sitemap URLs to IndexNow
+        run: |
+          for attempt in 1 2 3; do
+            if node scripts/indexnow.mjs; then exit 0; fi
+            sleep $((attempt * 60))
+          done
+          exit 1

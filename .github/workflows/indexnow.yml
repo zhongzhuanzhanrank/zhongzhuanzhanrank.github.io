@@ -1,8 +1,13 @@
 name: Submit URLs to IndexNow
 
 on:
+  # 排名不再按天轮转，页面内容只在 data.json 真正变化时才会变。
+  # 每天无条件重投同一批 URL 既没意义，也容易被接口限流（429）。
+  workflow_run:
+    workflows: ["Sync ranking data and rebuild HTML"]
+    types: [completed]
   schedule:
-    - cron: "41 3 * * *"   # 每天 UTC 03:41（北京时间 11:41），排在 02:17 的数据同步与 Pages 部署之后
+    - cron: "41 3 * * 1"   # 周一兜底：防止数据源停更后 IndexNow 彻底静默
   workflow_dispatch:
 
 permissions:
@@ -14,6 +19,7 @@ concurrency:
 
 jobs:
   submit:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

@@ -1,4 +1,30 @@
 User-agent: *
 Allow: /
 
+# AI 检索与问答引擎：允许抓取，站点才能被 AI Overviews / ChatGPT / Perplexity 引用并带出回链。
+# 如果这里用 Disallow 拦住，等于放弃这部分流量。
+User-agent: GPTBot
+Allow: /
+
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: ChatGPT-User
+Allow: /
+
+User-agent: ClaudeBot
+Allow: /
+
+User-agent: Claude-SearchBot
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: Google-Extended
+Allow: /
+
+User-agent: Applebot-Extended
+Allow: /
+
 Sitemap: https://zhongzhuanzhanrank.github.io/sitemap.xml

@@ -122,6 +122,18 @@ h1 em { color: var(--blue); font-style: normal; }
 .primary-link:hover,
 .detail-link:hover { background: var(--blue); }
 
+/* 每张卡片的主行动按钮：外链是本站唯一的目标，必须比「退款/发票」等辅助信息更醒目。 */
+.station-cta {
+  min-height: 40px;
+  gap: 10px;
+  padding: 11px 16px;
+  font-size: 12px;
+  box-shadow: 3px 3px 0 var(--orange);
+  transition: transform .15s ease, box-shadow .15s ease, background .15s ease;
+}
+.station-cta:hover { transform: translate(-1px, -1px); box-shadow: 5px 5px 0 var(--orange); }
+.station-cta:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+
 .snapshot {
   position: relative;
   border: 1px solid var(--ink);
@@ -238,9 +250,9 @@ h1 em { color: var(--blue); font-style: normal; }
 .rank-badge small { color: #aeb7cc; font-size: 8px; letter-spacing: .08em; }
 .station-card:nth-child(1) .rank-badge { box-shadow: 4px 4px 0 var(--orange); }
 .station-title { min-width: 0; }
-.station-title h2 { margin: 0; overflow-wrap: anywhere; font-size: 22px; letter-spacing: -.035em; line-height: 1.2; }
-.station-title h2 a { text-decoration: none; }
-.station-title h2 a:hover { color: var(--blue); }
+.station-title h3 { margin: 0; overflow-wrap: anywhere; font-size: 22px; letter-spacing: -.035em; line-height: 1.2; }
+.station-title h3 a { text-decoration: none; }
+.station-title h3 a:hover { color: var(--blue); }
 .station-title p { margin: 5px 0 0; color: var(--muted); font-size: 11px; }
 .site-summary { margin: 20px 0 0; color: #3f4858; font-size: 14px; }
 .site-intro { margin-top: 12px; border-block: 1px dashed var(--line); }
@@ -252,7 +264,7 @@ h1 em { color: var(--blue); font-style: normal; }
 .metric-grid dt { color: var(--muted); font-size: 9px; }
 .metric-grid dd { margin: 4px 0 0; overflow-wrap: anywhere; font-size: 12px; font-weight: 850; }
 .station-meta { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 18px; }
-.station-meta h3 { margin: 0 0 7px; color: var(--muted); font-size: 10px; letter-spacing: .05em; }
+.station-meta h4 { margin: 0 0 7px; color: var(--muted); font-size: 10px; letter-spacing: .05em; }
 .tag-list { display: flex; flex-wrap: wrap; gap: 5px; }
 .tag { padding: 3px 7px; border: 1px solid var(--line); background: var(--paper); font-size: 10px; font-weight: 750; }
 .tag--muted { color: var(--muted); }
@@ -299,6 +311,13 @@ h1 em { color: var(--blue); font-style: normal; }
 .topic-more { display: flex; align-items: center; justify-content: space-between; gap: 28px; margin-top: 36px; border: 1px solid var(--line); padding: 22px; background: var(--surface); }
 .topic-more p { max-width: 720px; margin: 0; color: var(--muted); font-size: 13px; }
 .topic-more .primary-link { flex: 0 0 auto; margin-top: 0; }
+
+.related-topics { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 22px; margin-top: 56px; border-top: 1px solid var(--ink); padding-top: 30px; }
+.related-topics > div > p { margin: 0 0 6px; color: var(--blue-dark); font: 800 10px ui-monospace, monospace; letter-spacing: .1em; }
+.related-topics h2 { margin: 0; font-size: 23px; letter-spacing: -.035em; }
+.related-topics nav { display: flex; flex-wrap: wrap; gap: 8px; }
+.related-topics a { border: 1px solid var(--line); padding: 8px 13px; background: white; color: var(--ink); font-size: 12px; font-weight: 750; text-decoration: none; }
+.related-topics a:hover { border-color: var(--blue); color: var(--blue); }
 .topic-faq { border-top: 1px solid var(--ink); }
 
 .method { border-block: 1px solid var(--ink); padding-block: 82px 90px; background: var(--surface); }

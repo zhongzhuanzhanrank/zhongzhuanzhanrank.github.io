@@ -32,6 +32,18 @@ const LLMS_PATH = path.join(ROOT, "llms.txt");
 const STYLES_PATH = path.join(ROOT, "styles.css");
 const SOURCE_URL = process.env.DATA_SOURCE_URL
   || "https://raw.githubusercontent.com/hvoyai/awesome-ai-api/main/data.json";
+// 价格与实测数据：两份原始文件合计约 1.7MB，每天更新两次。
+// 直接入库会把仓库撑爆，所以同步时压成 ~130KB 的 prices.json 再提交。
+const PRICE_SOURCE_URLS = {
+  boards: "https://raw.githubusercontent.com/hvoyai/awesome-ai-api/main/model-leaderboards.json",
+  details: "https://raw.githubusercontent.com/hvoyai/awesome-ai-api/main/relay-site-details.json",
+};
+const PRICES_PATH = path.join(ROOT, "prices.json");
+const MODELS_ROOT = path.join(ROOT, "models");
+// 单个模型页最多列多少条报价；超过的部分只在数据里保留，不进 HTML。
+const MODEL_OFFER_LIMIT = 120;
+// 报价少于这个数的模型页撑不起一张表，也会变成薄内容，直接不生成。
+const MIN_MODEL_OFFERS = 3;
 const SHOULD_SYNC = process.argv.includes("--sync");
 const CHECK_ONLY = process.argv.includes("--check");
 const number = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 });
@@ -233,6 +245,87 @@ async function sync() {
   await atomicWrite(DATA_PATH, `${JSON.stringify(incoming, null, 2)}\n`);
 }
 
+async function fetchJson(url) {
+  const response = await fetch(url, {
+    headers: { "user-agent": "zhongzhuanzhanrank-static-generator/2.0" },
+    signal: AbortSignal.timeout(90_000),
+  });
+  if (!response.ok) throw new Error(`同步失败：${url} 返回 HTTP ${response.status}`);
+  return JSON.parse(await response.text());
+}
+
+// 把「按模型」和「按站点」两份原始数据合并成按降序价格排好的报价表。
+// 关联键是 (站点 slug, 模型 slug, 渠道名)，当前数据 1015/1015 全部命中。
+function buildPrices(boards, details) {
+  const extras = new Map();
+  for (const site of Array.isArray(details.sites) ? details.sites : Object.values(details.sites)) {
+    for (const entry of site.models ?? []) {
+      const latest = entry.latencyHistory?.at(-1) ?? null;
+      extras.set([site.slug, entry.modelSlug, entry.channel].join("|"), {
+        ratio: entry.officialPriceRatio?.output ?? null,
+        latencyMs: latest?.avgLatencyMs ?? null,
+        samples: latest?.sampleCount ?? null,
+        test: entry.lastTestResult ?? null,
+        testedAt: String(entry.lastTestedAt ?? "").slice(0, 10) || null,
+      });
+    }
+  }
+  const models = [];
+  for (const [slug, model] of Object.entries(boards.models)) {
+    const offers = [];
+    for (const offer of model.offers ?? []) {
+      const price = offer.price ?? {};
+      // 没有输出价的条目无法横向比价，直接丢弃，而不是补 0 参与排序。
+      if (price.output == null) continue;
+      const extra = extras.get([offer.siteSlug, slug, offer.channel].join("|")) ?? {};
+      offers.push({
+        site: offer.siteSlug, name: offer.siteName, channel: String(offer.channel ?? "").trim(),
+        input: price.input ?? null, output: price.output,
+        ...extra,
+      });
+    }
+    if (!offers.length) continue;
+    offers.sort((a, b) => a.output - b.output || a.name.localeCompare(b.name, "zh-CN"));
+    models.push({
+      slug, name: String(model.name), provider: String(model.provider ?? ""),
+      context: String(model.officialContextWindow ?? ""),
+      siteCount: new Set(offers.map((offer) => offer.site)).size,
+      offers,
+    });
+  }
+  models.sort((a, b) => b.offers.length - a.offers.length || a.name.localeCompare(b.name, "zh-CN"));
+  return { generatedAt: boards.generatedAt, measurementWindow: boards.measurementWindow,
+    outputRateMethod: boards.outputRateMethod, models };
+}
+
+async function syncPrices() {
+  const [boards, details] = await Promise.all([
+    fetchJson(PRICE_SOURCE_URLS.boards),
+    fetchJson(PRICE_SOURCE_URLS.details),
+  ]);
+  const prices = buildPrices(boards, details);
+  if (!prices.models.length) throw new Error("价格数据为空：没有任何模型包含可比较的输出价格");
+  let current = null;
+  try { current = JSON.parse(await readFile(PRICES_PATH, "utf8")); } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+  }
+  if (current?.generatedAt && prices.generatedAt && prices.generatedAt < current.generatedAt) {
+    throw new Error(`拒绝旧价格快照：${prices.generatedAt} < ${current.generatedAt}`);
+  }
+  await atomicWrite(PRICES_PATH, `${JSON.stringify(prices)}\n`);
+  return prices;
+}
+
+async function loadPrices() {
+  try {
+    const prices = JSON.parse(await readFile(PRICES_PATH, "utf8"));
+    return Array.isArray(prices?.models) && prices.models.length ? prices : null;
+  } catch (error) {
+    if (error?.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
 function pagePath(page) {
   return page === 1 ? "/" : `/page/${page}/`;
 }
@@ -333,7 +426,7 @@ function topicMatches(site, topic) {
 function renderTopicNav(currentSlug = "", activeTopics = TOPICS) {
   return `<section class="topic-nav shell" aria-labelledby="topic-nav-title"><div><p>MODEL DIRECTORY</p><h2 id="topic-nav-title">按模型查找中转站</h2></div><nav aria-label="模型中转站专题">${activeTopics.map((topic) => currentSlug === topic.slug
     ? `<span aria-current="page">${escapeHtml(topic.short)}</span>`
-    : `<a href="/${topic.slug}/">${escapeHtml(topic.short)}</a>`).join("")}</nav></section>`;
+    : `<a href="/${topic.slug}/">${escapeHtml(topic.short)}</a>`).join("")}<a class="topic-nav__price" href="/models/">模型价格对比 →</a></nav></section>`;
 }
 
 function renderRelatedTopics(current, activeTopics = TOPICS) {
@@ -341,6 +434,15 @@ function renderRelatedTopics(current, activeTopics = TOPICS) {
   // 「claude code 中转站」「codex 中转站」这类长尾词上。
   const related = activeTopics.filter((topic) => topic.slug !== current.slug).slice(0, 5);
   return `<section class="related-topics shell" aria-labelledby="related-topics-title"><div><p>RELATED DIRECTORY</p><h2 id="related-topics-title">相关模型专题</h2></div><nav aria-label="相关模型专题">${related.map((topic) => `<a href="/${topic.slug}/">${escapeHtml(topic.label)}推荐</a>`).join("")}<a href="/#ranking">完整 AI 中转站排行榜</a></nav></section>`;
+}
+
+function renderModelTeaser(models) {
+  if (!models.length) return "";
+  const picks = [...models].sort((a, b) => b.siteCount - a.siteCount).slice(0, 8);
+  return `<section class="model-teaser shell" aria-labelledby="model-teaser-title"><div class="section-heading section-heading--split"><div><p>MODEL PRICE BENCH</p><h2 id="model-teaser-title">按模型比较中转站价格</h2></div><p>同一模型在不同渠道可差数十倍 · 每日实测</p></div><div class="model-teaser__grid">${picks.map((model) => {
+    const stats = modelStats(model);
+    return `<a href="/models/${model.slug}/"><strong>${escapeHtml(model.name)}</strong><span>最低 ${formatCny(stats.min)} / 百万输出</span><small>${model.siteCount} 家站点报价</small></a>`;
+  }).join("")}</div><a class="primary-link" href="/models/">查看全部 ${models.length} 个模型 <span>→</span></a></section>`;
 }
 
 function renderHomeContent(dateText) {
@@ -492,7 +594,7 @@ function renderTopicPage({ topic, sites, allMatches, updatedDate, activeTopics =
 </head>
 <body>
 <a class="skip-link" href="#main">跳到主要内容</a>
-<header class="header"><div class="shell nav"><a class="brand" href="../" aria-label="中转站排行首页"><span class="logo">ZR</span><span><b>中转站排行</b><small>AI RELAY DIRECTORY</small></span></a><nav aria-label="主导航"><a href="../#ranking">排行榜</a><a href="../#method">怎么选</a><a href="../#faq">常见问题</a></nav></div></header>
+<header class="header"><div class="shell nav"><a class="brand" href="../" aria-label="中转站排行首页"><span class="logo">ZR</span><span><b>中转站排行</b><small>AI RELAY DIRECTORY</small></span></a><nav aria-label="主导航"><a href="../#ranking">排行榜</a><a href="../models/">模型价格</a><a href="../#method">怎么选</a><a href="../#faq">常见问题</a></nav></div></header>
 <main id="main">
 <nav class="breadcrumbs" aria-label="面包屑"><a href="../">AI 中转站排行榜</a><span aria-hidden="true">/</span><span aria-current="page">${escapeHtml(topic.label)}</span></nav>
 <section class="hero shell topic-hero"><div><p class="kicker">${year} · ${escapeHtml(topic.short.toUpperCase())} DIRECTORY</p><h1>${escapeHtml(topic.label)}<br><em>推荐排行榜</em></h1><p class="lead">${escapeHtml(topic.intro)}</p><a class="primary-link" href="#topic-ranking">查看候选站 <span>↓</span></a></div><aside class="snapshot"><strong>${allMatches.length}</strong><span>家公开资料提及相关模型的站点</span><dl><div><dt>本页展示</dt><dd>${sites.length} 家</dd></div><div><dt>综合榜单</dt><dd>${allMatches.length} 家</dd></div><div><dt>更新时间</dt><dd>${updatedDate}</dd></div></dl></aside></section>
@@ -508,7 +610,7 @@ ${renderRelatedTopics(topic, activeTopics)}
 </body></html>\n`;
 }
 
-function renderPage({ page, totalPages, sites, allSites, updatedDate, activeTopics = TOPICS, assetVersion = "dev" }) {
+function renderPage({ page, totalPages, sites, allSites, updatedDate, activeTopics = TOPICS, assetVersion = "dev", models = [] }) {
   const root = relativeRoot(page);
   const year = updatedDate.slice(0, 4);
   const first = (page - 1) * PAGE_SIZE + 1;
@@ -548,24 +650,270 @@ function renderPage({ page, totalPages, sites, allSites, updatedDate, activeTopi
 </head>
 <body>
 <a class="skip-link" href="#main">跳到主要内容</a>
-<header class="header"><div class="shell nav"><a class="brand" href="${root}/" aria-label="中转站排行首页"><span class="logo">ZR</span><span><b>中转站排行</b><small>AI RELAY DIRECTORY</small></span></a><nav aria-label="主导航"><a href="${root}/#ranking">排行榜</a><a href="${root}/#method">怎么选</a><a href="${root}/#faq">常见问题</a></nav></div></header>
+<header class="header"><div class="shell nav"><a class="brand" href="${root}/" aria-label="中转站排行首页"><span class="logo">ZR</span><span><b>中转站排行</b><small>AI RELAY DIRECTORY</small></span></a><nav aria-label="主导航"><a href="${root}/#ranking">排行榜</a><a href="${root}/models/">模型价格</a><a href="${root}/#method">怎么选</a><a href="${root}/#faq">常见问题</a></nav></div></header>
 <main id="main">
 ${renderBreadcrumbs(page, root)}
 <section class="hero shell"><div>${hero}</div><aside class="snapshot"><strong>${allSites.length}</strong><span>家 AI API 中转站</span><dl><div><dt>当前页</dt><dd>${page} / ${totalPages}</dd></div><div><dt>本页排名</dt><dd>${first}–${last}</dd></div><div><dt>更新时间</dt><dd>${updatedDate}</dd></div></dl></aside></section>
 <section class="signals"><div class="shell"><p><b>01</b> 先比较再小额测试</p><p><b>02</b> 关注长期在线率</p><p><b>03</b> 延迟需本地验证</p><p><b>04</b> 为关键调用留备用</p></div></section>
 ${renderTopicNav("", activeTopics)}
 <section class="ranking shell" id="ranking" aria-labelledby="ranking-title"><div class="section-heading section-heading--split"><div><p>01 / RANKING · PAGE ${page}</p><h2 id="ranking-title">${year} AI 中转站排行榜</h2></div><p>当前显示第 ${first}–${last} 名，共 ${allSites.length} 家 · 数据更新 <time datetime="${updatedDate}">${updatedDate}</time></p></div><div class="station-list">${sites.map((site) => renderSite(site, page === 1 ? "homepage" : `page-${page}`)).join("\n")}</div>${renderPagination(page, totalPages)}</section>
-${page === 1 ? renderHomeContent(updatedDate) : `<section class="page-continue shell"><p>已浏览第 ${page} 页</p><h2>返回首页，查看完整的中转站选择方法</h2><a class="primary-link" href="${root}/#method">阅读选择方法 <span>→</span></a></section>`}
+${page === 1 ? renderModelTeaser(models) + renderHomeContent(updatedDate) : `<section class="page-continue shell"><p>已浏览第 ${page} 页</p><h2>返回首页，查看完整的中转站选择方法</h2><a class="primary-link" href="${root}/#method">阅读选择方法 <span>→</span></a></section>`}
 </main>
 <footer><div class="shell"><a class="brand" href="${root}/"><span class="logo">ZR</span><span><b>中转站排行</b><small>AI RELAY DIRECTORY</small></span></a><p>使用中转站前请先小额测试</p><a href="#main">返回顶部 ↑</a></div></footer>
 </body></html>\n`;
 }
 
-function renderSitemap(totalPages, updatedDate, activeTopics = TOPICS) {
+function formatCny(value) {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  return `¥${Number(Number(value).toPrecision(3))}`;
+}
+
+function formatRatio(value) {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  return `官方价 ${(value * 100).toFixed(value < 0.1 ? 1 : 0)}%`;
+}
+
+function formatMs(value) {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  return value >= 1000 ? `${(value / 1000).toFixed(1)} 秒` : `${Math.round(value)} 毫秒`;
+}
+
+function medianOf(values) {
+  const list = values.filter((value) => Number.isFinite(value)).sort((a, b) => a - b);
+  if (!list.length) return null;
+  const middle = Math.floor(list.length / 2);
+  return list.length % 2 ? list[middle] : (list[middle - 1] + list[middle]) / 2;
+}
+
+function modelStats(model) {
+  const outputs = model.offers.map((offer) => offer.output);
+  const inputs = model.offers.map((offer) => offer.input).filter(Number.isFinite);
+  const latencies = model.offers.map((offer) => offer.latencyMs);
+  const min = Math.min(...outputs);
+  const max = Math.max(...outputs);
+  return {
+    total: model.offers.length,
+    min, max,
+    minSite: model.offers.find((offer) => offer.output === min),
+    spread: min > 0 ? max / min : null,
+    medianOut: medianOf(outputs),
+    medianIn: medianOf(inputs),
+    medianLatency: medianOf(latencies),
+    failing: model.offers.filter((offer) => offer.test === "fail").length,
+  };
+}
+
+function siteHref(slug, content) {
+  return outboundHref({ url: `https://www.hvoyai.com/sites/${slug}/` }, content);
+}
+
+function renderOfferRow(offer, model, stats) {
+  const href = escapeHtml(siteHref(offer.site, `model-${model.slug}`));
+  const cheapest = offer.output === stats.min ? '<span class="price-badge">最低价</span>' : "";
+  const failing = offer.test === "fail" ? '<span class="price-badge price-badge--warn">上次测试未通过</span>' : "";
+  return `<tr>
+  <th scope="row"><a href="${href}" target="_blank" rel="nofollow noopener" referrerpolicy="origin">${escapeHtml(offer.name)}</a>${cheapest}${failing}${offer.channel ? `<small>${escapeHtml(offer.channel)}</small>` : ""}</th>
+  <td>${formatCny(offer.input)}</td>
+  <td class="price-out">${formatCny(offer.output)}</td>
+  <td>${formatRatio(offer.ratio)}</td>
+  <td>${formatMs(offer.latencyMs)}</td>
+  <td>${offer.samples === null || offer.samples === undefined ? "—" : `${offer.samples} 次`}</td>
+</tr>`;
+}
+
+const MODEL_FAQ_HEAD = "输入价和输出价要分开算：一次请求的费用 = 输入 tokens × 输入单价 + 输出 tokens × 输出单价。本页按输出价排序，因为长回答和编程任务里输出通常占大头，但短提问型任务应以输入价为主。";
+
+function modelFaq(model, stats) {
+  return [
+    [`${model.name} 的报价为什么差这么多？`, `当前 ${stats.total} 条报价中，输出价从 ${formatCny(stats.min)} 到 ${formatCny(stats.max)} 每百万 tokens，相差约 ${stats.spread ? stats.spread.toFixed(0) : "若干"} 倍。差价主要来自上游渠道（官方转发、池化账号、逆向或第三方代理）、并发与上下文限制、以及是否共享缓存。价格明显低于官方成本的渠道，通常意味着更高的限流、掉线与停服风险，不能只看数字。`],
+    ["“官方价 x%”是什么意思？", "表示该站点对外的输出价相对官方定价的比例。比例越低越便宜，但不代表更划算：还要看上下文长度、并发上限、是否支持工具调用和缓存、失败请求是否计费。低于官方成本太多的渠道，往往靠共享账号或非常规上游维持，稳定性不受保障。"],
+    ["表里的延迟是怎么测的？", "每个站点每天用固定探针发起真实请求，记录端到端耗时并按日聚合，表中显示最近一天的均值与样本数。样本数太少或高于全站中位数的，说明当天可能不稳定；延迟只是参考，真正接入前应自己跑一遍完整任务。"],
+    ["应该直接买最便宜的吗？", "不建议。先按差价值不值得承担风险来判断：如果每月省下的钱远小于一次停服的影响，就选价格居中、延迟稳定、支持退款和发票的站点。小额充值、隔离 Key、准备好备用 Base URL，比找到“全网最低价”更重要。"],
+  ];
+}
+
+function modelStructuredData({ model, stats, canonical, title, description, updatedDate }) {
+  const faq = modelFaq(model, stats);
+  return JSON.stringify({ "@context": "https://schema.org", "@graph": [organizationNode(), {
+    "@type": "WebSite", "@id": `${ORIGIN}/#website`, url: `${ORIGIN}/`, name: SITE_NAME, inLanguage: "zh-CN",
+    publisher: { "@id": `${ORIGIN}/#organization` },
+  }, {
+    "@type": "CollectionPage", "@id": `${canonical}#webpage`, url: canonical, name: title, description,
+    dateModified: updatedDate, inLanguage: "zh-CN", isPartOf: { "@id": `${ORIGIN}/#website` },
+    breadcrumb: { "@id": `${canonical}#breadcrumb` }, mainEntity: { "@id": `${canonical}#offers` },
+    publisher: { "@id": `${ORIGIN}/#organization` },
+  }, {
+    "@type": "BreadcrumbList", "@id": `${canonical}#breadcrumb`, itemListElement: [
+      { "@type": "ListItem", position: 1, name: "AI 中转站排行榜", item: `${ORIGIN}/` },
+      { "@type": "ListItem", position: 2, name: "模型价格对比", item: `${ORIGIN}/models/` },
+      { "@type": "ListItem", position: 3, name: model.name, item: canonical },
+    ],
+  }, {
+    "@type": "ItemList", "@id": `${canonical}#offers`, name: `${model.name} 中转站报价`,
+    numberOfItems: model.offers.length, itemListOrder: "https://schema.org/ItemListOrderAscending",
+    itemListElement: model.offers.map((offer, index) => ({
+      "@type": "ListItem", position: index + 1,
+      item: {
+        "@type": "Product", name: `${model.name} · ${offer.name}`,
+        url: siteHref(offer.site, `model-${model.slug}`),
+        offers: { "@type": "Offer", price: offer.output, priceCurrency: "CNY", url: siteHref(offer.site, `model-${model.slug}`) },
+      },
+    })),
+  }, {
+    "@type": "FAQPage", mainEntity: faq.map(([question, answer]) => ({
+      "@type": "Question", name: question, acceptedAnswer: { "@type": "Answer", text: answer },
+    })),
+  }] }, null, 2).replaceAll("<", "\\u003c");
+}
+
+function renderModelPage({ model, models, updatedDate, assetVersion }) {
+  const stats = modelStats(model);
+  const canonical = `${ORIGIN}/models/${model.slug}/`;
+  const shown = model.offers.slice(0, MODEL_OFFER_LIMIT);
+  const title = `${model.name} 中转站价格对比：${model.siteCount} 家报价，最低 ${formatCny(stats.min)}`;
+  const description = `${model.name} 中转站价格对比：${model.siteCount} 家站点共 ${stats.total} 条公开报价，输出价 ${formatCny(stats.min)}–${formatCny(stats.max)} 每百万 tokens，最高与最低相差约 ${stats.spread ? stats.spread.toFixed(0) : "0"} 倍。按输出价从低到高排列，附官方价比例、实测延迟与最近测试结果，数据更新于 ${updatedDate}。`;
+  const jsonLd = modelStructuredData({ model, stats, canonical, title, description, updatedDate });
+  const faq = modelFaq(model, stats);
+  const related = models.filter((entry) => entry.slug !== model.slug).slice(0, 6);
+  const providerLine = [model.provider && model.provider.toUpperCase(), model.context].filter(Boolean).join(" · ");
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>${escapeHtml(title)}</title><meta name="description" content="${escapeHtml(description)}"><meta name="keywords" content="${escapeHtml(model.name)}价格,${escapeHtml(model.name)}中转站,${escapeHtml(model.name)}API价格,${escapeHtml(model.name)}报价,中转站价格对比">
+  <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><meta name="theme-color" content="#111827">
+  <link rel="canonical" href="${canonical}"><link rel="alternate" hreflang="zh-CN" href="${canonical}"><link rel="alternate" hreflang="x-default" href="${canonical}">
+  <link rel="sitemap" type="application/xml" href="${ORIGIN}/sitemap.xml"><link rel="icon" href="../../favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="../../styles.css?v=${assetVersion}">
+  <meta property="og:type" content="website"><meta property="og:locale" content="zh_CN"><meta property="og:site_name" content="中转站排行"><meta property="og:url" content="${canonical}">
+  <meta property="og:title" content="${escapeHtml(title)}"><meta property="og:description" content="${escapeHtml(description)}"><meta property="og:image" content="${ORIGIN}/og-image.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="${escapeHtml(model.name)} 中转站价格对比">
+  <meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="${escapeHtml(title)}"><meta name="twitter:description" content="${escapeHtml(description)}"><meta name="twitter:image" content="${ORIGIN}/og-image.png">
+  <script type="application/ld+json">${jsonLd}</script>
+  ${BAIDU_TONGJI_SCRIPT}
+</head>
+<body>
+<a class="skip-link" href="#main">跳到主要内容</a>
+<header class="header"><div class="shell nav"><a class="brand" href="../../" aria-label="中转站排行首页"><span class="logo">ZR</span><span><b>中转站排行</b><small>AI RELAY DIRECTORY</small></span></a><nav aria-label="主导航"><a href="../../#ranking">排行榜</a><a href="../../models/">模型价格</a><a href="../../#method">怎么选</a></nav></div></header>
+<main id="main">
+<nav class="breadcrumbs" aria-label="面包屑"><a href="../../">AI 中转站排行榜</a><span aria-hidden="true">/</span><a href="../../models/">模型价格对比</a><span aria-hidden="true">/</span><span aria-current="page">${escapeHtml(model.name)}</span></nav>
+<section class="hero shell topic-hero"><div><p class="kicker">PRICE BENCH / ${escapeHtml(providerLine || "MODEL")}</p><h1>${escapeHtml(model.name)}<br><em>中转站价格对比</em></h1><p class="lead">汇总 ${model.siteCount} 家中转站对 ${escapeHtml(model.name)} 的 ${stats.total} 条公开报价，按输出价从低到高排列。最高与最低相差约 ${stats.spread ? stats.spread.toFixed(0) : "0"} 倍，价格本身不能说明稳定性，接入前请结合延迟、测试结果与退款政策判断。</p><a class="primary-link" href="#offers">查看报价表 <span>↓</span></a></div><aside class="snapshot"><strong>${formatCny(stats.min)}</strong><span>当前最低输出价 / 百万 tokens</span><dl><div><dt>报价条数</dt><dd>${stats.total}</dd></div><div><dt>中位输出价</dt><dd>${formatCny(stats.medianOut)}</dd></div><div><dt>更新日期</dt><dd>${updatedDate}</dd></div></dl></aside></section>
+<section class="signals"><div class="shell"><p><b>01</b> 输入输出分开算</p><p><b>02</b> 低于官方成本的渠道有风险</p><p><b>03</b> 延迟看样本数</p><p><b>04</b> 先小额充值</p></div></section>
+<section class="topic-guide shell" aria-labelledby="guide-title"><div><p>HOW TO READ</p><h2 id="guide-title">怎么看这张报价表</h2></div><p>${escapeHtml(MODEL_FAQ_HEAD)}</p><div class="topic-checks"><article><b>01</b><h3>输出价优先</h3><p>长回答、代码生成和 Agent 任务的输出 token 占比高，输出价差往往决定实际账单；短问答任务则相反。</p></article><article><b>02</b><h3>官方价比例</h3><p>比例越低越便宜，但低于官方成本太多的渠道通常依赖共享账号或非常规上游，限流和停服概率更高。</p></article><article><b>03</b><h3>延迟与样本</h3><p>表中延迟是最近一天的实测均值，样本数少的行参考价值有限；连续几天都高，才说明线路真的拥堵。</p></article><article><b>04</b><h3>测试结果</h3><p>标记“上次测试未通过”的报价可能已失效或模型被替换，充值前先用官方 SDK 发一条真实请求确认。</p></article></div></section>
+<section class="ranking shell" id="offers" aria-labelledby="offers-title"><div class="section-heading section-heading--split"><div><p>PRICE TABLE / ${escapeHtml(model.slug.toUpperCase())}</p><h2 id="offers-title">${escapeHtml(model.name)} 中转站报价</h2></div><p>${stats.total} 条报价，按输出价升序${stats.total > shown.length ? `；本页展示前 ${shown.length} 条` : ""} · 更新于 <time datetime="${updatedDate}">${updatedDate}</time></p></div>
+<div class="price-table-wrap"><table class="price-table"><caption class="visually-hidden">${escapeHtml(model.name)} 在各中转站的报价，单位人民币元 / 百万 tokens</caption><thead><tr><th scope="col">站点 / 渠道</th><th scope="col">输入 ¥/M</th><th scope="col">输出 ¥/M</th><th scope="col">相对官方</th><th scope="col">实测延迟</th><th scope="col">样本</th></tr></thead><tbody>${shown.map((offer) => renderOfferRow(offer, model, stats)).join("\n")}</tbody></table></div>
+<div class="topic-more"><p>价格与延迟每日重新实测，单位统一为人民币元 / 百万 tokens。表中数据仅用于初步筛选，不构成推荐；低于官方成本的渠道务必先小额验证。</p><a class="primary-link" href="../../#ranking">查看综合排行榜 <span>→</span></a></div></section>
+<section class="faq shell topic-faq" aria-labelledby="model-faq-title"><div class="section-heading"><p>PRICE FAQ</p><h2 id="model-faq-title">${escapeHtml(model.name)} 价格常见问题</h2></div><div class="faq-list">${faq.map(([question, answer]) => `<details><summary>${escapeHtml(question)}</summary><p>${escapeHtml(answer)}</p></details>`).join("")}</div></section>
+<section class="related-topics shell" aria-labelledby="related-models"><div><p>OTHER MODELS</p><h2 id="related-models">其他模型价格</h2></div><nav aria-label="其他模型价格">${related.map((entry) => `<a href="/models/${entry.slug}/">${escapeHtml(entry.name)}</a>`).join("")}<a href="/models/">全部模型价格对比</a></nav></section>
+</main>
+<footer><div class="shell"><a class="brand" href="../../"><span class="logo">ZR</span><span><b>中转站排行</b><small>AI RELAY DIRECTORY</small></span></a><p>使用 ${escapeHtml(model.name)} 前请先小额测试</p><a href="#main">返回顶部 ↑</a></div></footer>
+</body></html>\n`;
+}
+
+function renderModelsIndex({ models, updatedDate, assetVersion }) {
+  const canonical = `${ORIGIN}/models/`;
+  const title = `AI 模型 API 价格对比：${models.length} 个模型的中转站报价汇总`;
+  const description = `汇总 ${models.length} 个主流模型在各 AI 中转站的公开报价，逐家列出输入价、输出价、官方价比例与实测延迟，并按输出价从低到高排序。同一模型的报价最高与最低可相差数十倍，本页用来判断不同渠道的真实成本差异。数据每日更新于 ${updatedDate}。`;
+  const rows = models.map((model) => {
+    const stats = modelStats(model);
+    return `<tr>
+  <th scope="row"><a href="/models/${model.slug}/">${escapeHtml(model.name)}</a><small>${escapeHtml(model.provider.toUpperCase())}${model.context ? ` · ${escapeHtml(model.context)}` : ""}</small></th>
+  <td class="price-out">${formatCny(stats.min)}</td>
+  <td>${formatCny(stats.medianOut)}</td>
+  <td>${formatCny(stats.max)}</td>
+  <td>${stats.siteCount}</td>
+  <td>${stats.medianLatency === null ? "—" : formatMs(stats.medianLatency)}</td>
+</tr>`;
+  }).join("\n");
+  const jsonLd = JSON.stringify({ "@context": "https://schema.org", "@graph": [organizationNode(), {
+    "@type": "WebSite", "@id": `${ORIGIN}/#website`, url: `${ORIGIN}/`, name: SITE_NAME, inLanguage: "zh-CN",
+    publisher: { "@id": `${ORIGIN}/#organization` },
+  }, {
+    "@type": "CollectionPage", "@id": `${canonical}#webpage`, url: canonical, name: title, description,
+    dateModified: updatedDate, inLanguage: "zh-CN", isPartOf: { "@id": `${ORIGIN}/#website` },
+    breadcrumb: { "@id": `${canonical}#breadcrumb` }, mainEntity: { "@id": `${canonical}#models` },
+    publisher: { "@id": `${ORIGIN}/#organization` },
+  }, {
+    "@type": "BreadcrumbList", "@id": `${canonical}#breadcrumb`, itemListElement: [
+      { "@type": "ListItem", position: 1, name: "AI 中转站排行榜", item: `${ORIGIN}/` },
+      { "@type": "ListItem", position: 2, name: "模型价格对比", item: canonical },
+    ],
+  }, {
+    "@type": "ItemList", "@id": `${canonical}#models`, name: "模型价格对比列表",
+    numberOfItems: models.length, itemListOrder: "https://schema.org/ItemListOrderAscending",
+    itemListElement: models.map((model, index) => ({
+      "@type": "ListItem", position: index + 1,
+      item: { "@type": "WebPage", name: `${model.name} 中转站价格对比`, url: `${ORIGIN}/models/${model.slug}/` },
+    })),
+  }] }, null, 2).replaceAll("<", "\\u003c");
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>${escapeHtml(title)}</title><meta name="description" content="${escapeHtml(description)}"><meta name="keywords" content="模型价格对比,API价格,中转站价格,Claude价格,GPT价格,Gemini价格,百万tokens价格">
+  <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><meta name="theme-color" content="#111827">
+  <link rel="canonical" href="${canonical}"><link rel="alternate" hreflang="zh-CN" href="${canonical}"><link rel="alternate" hreflang="x-default" href="${canonical}">
+  <link rel="sitemap" type="application/xml" href="${ORIGIN}/sitemap.xml"><link rel="icon" href="../favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="../styles.css?v=${assetVersion}">
+  <meta property="og:type" content="website"><meta property="og:locale" content="zh_CN"><meta property="og:site_name" content="中转站排行"><meta property="og:url" content="${canonical}">
+  <meta property="og:title" content="${escapeHtml(title)}"><meta property="og:description" content="${escapeHtml(description)}"><meta property="og:image" content="${ORIGIN}/og-image.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="模型 API 价格对比">
+  <meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="${escapeHtml(title)}"><meta name="twitter:description" content="${escapeHtml(description)}"><meta name="twitter:image" content="${ORIGIN}/og-image.png">
+  <script type="application/ld+json">${jsonLd}</script>
+  ${BAIDU_TONGJI_SCRIPT}
+</head>
+<body>
+<a class="skip-link" href="#main">跳到主要内容</a>
+<header class="header"><div class="shell nav"><a class="brand" href="../" aria-label="中转站排行首页"><span class="logo">ZR</span><span><b>中转站排行</b><small>AI RELAY DIRECTORY</small></span></a><nav aria-label="主导航"><a href="../#ranking">排行榜</a><a href="../models/" aria-current="page">模型价格</a><a href="../#method">怎么选</a></nav></div></header>
+<main id="main">
+<nav class="breadcrumbs" aria-label="面包屑"><a href="../">AI 中转站排行榜</a><span aria-hidden="true">/</span><span aria-current="page">模型价格对比</span></nav>
+<section class="hero shell topic-hero"><div><p class="kicker">PRICE BENCH · ${models.length} MODELS</p><h1>模型 API<br><em>价格对比</em></h1><p class="lead">同一个模型在不同中转站的报价可以相差几十倍。下表汇总 ${models.length} 个模型在各站的最低、中位与最高输出价，点进模型可以看逐家报价、官方价比例和实测延迟。</p><a class="primary-link" href="#models">查看模型列表 <span>↓</span></a></div><aside class="snapshot"><strong>${models.length}</strong><span>个模型有可比较的公开报价</span><dl><div><dt>报价条目</dt><dd>${models.reduce((sum, model) => sum + model.offers.length, 0)}</dd></div><div><dt>覆盖站点</dt><dd>${new Set(models.flatMap((model) => model.offers.map((offer) => offer.site))).size}</dd></div><div><dt>更新日期</dt><dd>${updatedDate}</dd></div></dl></aside></section>
+<section class="ranking shell" id="models" aria-labelledby="models-title"><div class="section-heading section-heading--split"><div><p>MODEL PRICE BENCH</p><h2 id="models-title">各模型的中转站报价区间</h2></div><p>单位：人民币元 / 百万 tokens · 更新于 <time datetime="${updatedDate}">${updatedDate}</time></p></div>
+<div class="price-table-wrap"><table class="price-table"><caption class="visually-hidden">各模型在中转站的最低、中位与最高输出价</caption><thead><tr><th scope="col">模型</th><th scope="col">最低输出价</th><th scope="col">中位输出价</th><th scope="col">最高输出价</th><th scope="col">报价站点</th><th scope="col">中位延迟</th></tr></thead><tbody>${rows}</tbody></table></div></section>
+<section class="topic-guide shell" aria-labelledby="why-title"><div><p>WHY IT DIFFERS</p><h2 id="why-title">为什么同一模型价格能差几十倍</h2></div><p>中转站并不生产 Token，它的价格取决于上游渠道：官方转发的成本接近官方定价，池化或共享账号的成本更低但更不稳定，逆向接口和第三方代理则可能随时失效。低价本身不是问题，问题是你不知道它在什么时候会消失。</p><div class="topic-checks"><article><b>01</b><h3>渠道决定成本</h3><p>同一站点常常同时挂多个渠道，名字里的“特惠”“稳定”“企业级”通常对应不同的上游与倍率。</p></article><article><b>02</b><h3>价格会变</h3><p>上游调价、账号池变化都会让报价在一两天内变化，本页每天重新抓取，不要拿一个月前的截图做决策。</p></article><article><b>03</b><h3>便宜要能兑现</h3><p>先小额验证：用官方 SDK 发一条真实请求，核对账单里的模型名、Token 用量和最终扣费是否对得上。</p></article><article><b>04</b><h3>预留退出路径</h3><p>把 Base URL 和 Key 放在配置里，准备好第二家备用，任何时候都能在十分钟内切换。</p></article></div></section>
+<section class="related-topics shell" aria-labelledby="topic-links"><div><p>BY MODEL</p><h2 id="topic-links">按模型查找中转站</h2></div><nav aria-label="模型中转站专题"><a href="/">完整排行榜</a>${TOPICS.slice(0, 5).map((topic) => `<a href="/${topic.slug}/">${escapeHtml(topic.label)}</a>`).join("")}</nav></section>
+</main>
+<footer><div class="shell"><a class="brand" href="../"><span class="logo">ZR</span><span><b>中转站排行</b><small>AI RELAY DIRECTORY</small></span></a><p>使用中转站前请先小额测试</p><a href="#main">返回顶部 ↑</a></div></footer>
+</body></html>\n`;
+}
+
+function verifyModelsIndex(html) {
+  if (!html) throw new Error("缺少模型价格索引页");
+  if (!html.includes(`<link rel="canonical" href="${ORIGIN}/models/">`)) throw new Error("模型价格索引 canonical 错误");
+  verifyMetaDescription(html, "模型价格索引");
+  verifyItemList(html, "模型价格索引");
+}
+
+function verifyModelPages(entries, models) {
+  const titles = new Set();
+  for (const { model, html } of entries) {
+    const canonical = `${ORIGIN}/models/${model.slug}/`;
+    if (!html.includes(`<link rel="canonical" href="${canonical}">`)) throw new Error(`${model.name} canonical 错误`);
+    if (!html.includes(`<h1>${escapeHtml(model.name)}`)) throw new Error(`${model.name} 缺少关键词 H1`);
+    const rows = (html.match(/<tr>\s*<th scope="row">/g) || []).length;
+    if (rows !== Math.min(model.offers.length, MODEL_OFFER_LIMIT)) {
+      throw new Error(`${model.name} 报价行数 ${rows} 与预期 ${Math.min(model.offers.length, MODEL_OFFER_LIMIT)} 不一致`);
+    }
+    if (!html.includes("utm_source=zhongzhuanzhanrank")) throw new Error(`${model.name} 外链缺少 UTM`);
+    if (!html.includes(`rel="nofollow noopener" referrerpolicy="origin"`)) throw new Error(`${model.name} 外链策略错误`);
+    if (!html.includes("price-table")) throw new Error(`${model.name} 缺少价格表`);
+    const ld = JSON.parse(html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)?.[1] || "");
+    const list = ld["@graph"]?.find((node) => node["@type"] === "ItemList");
+    if (!list || list.numberOfItems !== list.itemListElement.length) throw new Error(`${model.name} ItemList 条目数不一致`);
+    if (!list.itemListElement.every((item) => Number.isFinite(item.item?.offers?.price))) {
+      throw new Error(`${model.name} ItemList 存在无效价格`);
+    }
+    const title = html.match(/<title>([^<]+)<\/title>/)?.[1] || "";
+    titles.add(title);
+    verifyMetaDescription(html, model.name);
+  }
+  if (titles.size !== entries.length) throw new Error("模型页 title 存在重复");
+  if (models.length !== entries.length) throw new Error("模型页数量与价格数据不一致");
+}
+
+function renderSitemap(totalPages, updatedDate, activeTopics = TOPICS, modelSlugs = []) {
   const indexablePages = Math.min(totalPages, INDEXABLE_PAGES);
   const urls = [
     ...Array.from({ length: indexablePages }, (_, index) => ({ loc: `${ORIGIN}${pagePath(index + 1)}`, priority: index === 0 ? "1.0" : "0.6" })),
     ...activeTopics.map((topic) => ({ loc: `${ORIGIN}/${topic.slug}/`, priority: "0.9" })),
+    { loc: `${ORIGIN}/models/`, priority: "0.9" },
+    ...modelSlugs.map((slug) => ({ loc: `${ORIGIN}/models/${slug}/`, priority: "0.8" })),
     { loc: DATASET_LICENSE_URL, priority: "0.3" },
   ];
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -577,7 +925,8 @@ ${urls.map(({ loc, priority }) => `  <url><loc>${loc}</loc><lastmod>${updatedDat
 // llms.txt：给 AI 检索与问答系统一份结构化的站点说明。
 // AI Overviews / ChatGPT / Perplexity 越来越常直接回答「哪个中转站好」，
 // 没有这份文件时它们只能从 HTML 里猜；有它时更容易被正确引用并带出回链。
-function renderLlmsTxt(sites, updatedDate, activeTopics = TOPICS) {
+function renderLlmsTxt(sites, updatedDate, activeTopics = TOPICS, models = []) {
+  const modelLines = models.map((model) => `- [${model.name} 价格对比](${ORIGIN}/models/${model.slug}/): ${model.siteCount} 家站点报价，最低输出价 ${formatCny(modelStats(model).min)} / 百万 tokens`).join("\n");
   const top = sites.slice(0, 5).map((site) => `- ${site.name}（第 ${site.rank} 名）${site.url}`).join("\n");
   return `# ${SITE_NAME}
 
@@ -594,6 +943,10 @@ function renderLlmsTxt(sites, updatedDate, activeTopics = TOPICS) {
 ## 模型专题
 ${activeTopics.map((topic) => `- [${topic.label}](${ORIGIN}/${topic.slug}/): ${topic.intro}`).join("\n")}
 
+## 模型价格对比
+- [模型 API 价格对比](${ORIGIN}/models/): ${activeTopics.length ? "" : ""}各模型的低/中/高输出价与覆盖站点数
+${modelLines}
+
 ## 数据
 - [data.json](${ORIGIN}/data.json): JSON 快照，字段包括 rank、name、url、establishedDate、modelCount、models、uptime、latencyMs、userRating、ratingCount、paymentMethods、supportsRefund、supportsInvoice
 - [数据许可](${DATASET_LICENSE_URL}): 数据使用条款
@@ -603,7 +956,7 @@ ${top}
 `;
 }
 
-function verifySitemap(sitemap, activeTopics = TOPICS) {
+function verifySitemap(sitemap, activeTopics = TOPICS, modelSlugs = []) {
   const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => match[1]);
   if (!locs.length) throw new Error("sitemap 为空");
   for (const loc of locs) {
@@ -616,14 +969,21 @@ function verifySitemap(sitemap, activeTopics = TOPICS) {
     if (!locs.includes(`${ORIGIN}/${topic.slug}/`)) throw new Error(`sitemap 缺少专题 ${topic.slug}`);
   }
   if (!locs.includes(`${ORIGIN}/`)) throw new Error("sitemap 缺少首页");
+  if (modelSlugs.length) {
+    if (!locs.includes(`${ORIGIN}/models/`)) throw new Error("sitemap 缺少模型价格索引");
+    for (const slug of modelSlugs) {
+      if (!locs.includes(`${ORIGIN}/models/${slug}/`)) throw new Error(`sitemap 缺少模型页 ${slug}`);
+    }
+  }
 }
 
-function verifyLlmsTxt(text, activeTopics = TOPICS) {
+function verifyLlmsTxt(text, activeTopics = TOPICS, modelSlugs = []) {
   if (Array.from(text).length < 600) throw new Error("llms.txt 内容过短");
   for (const topic of activeTopics) {
     if (!text.includes(`${ORIGIN}/${topic.slug}/`)) throw new Error(`llms.txt 缺少专题 ${topic.slug}`);
   }
   if (!text.includes(`${ORIGIN}/data.json`)) throw new Error("llms.txt 缺少数据文件链接");
+  if (modelSlugs.length && !text.includes(`${ORIGIN}/models/`)) throw new Error("llms.txt 缺少模型价格索引");
 }
 
 
@@ -644,6 +1004,15 @@ async function cleanOldTopics(activeTopics) {
   await Promise.all(entries
     .filter((entry) => entry.isDirectory() && /-zhongzhuanzhan$/.test(entry.name) && !keep.has(entry.name))
     .map((entry) => rm(path.join(ROOT, entry.name), { recursive: true, force: true })));
+}
+
+async function cleanOldModels(models) {
+  const keep = new Set(models.map((model) => model.slug));
+  let entries = [];
+  try { entries = await readdir(MODELS_ROOT, { withFileTypes: true }); } catch { return; }
+  await Promise.all(entries
+    .filter((entry) => entry.isDirectory() && !keep.has(entry.name))
+    .map((entry) => rm(path.join(MODELS_ROOT, entry.name), { recursive: true, force: true })));
 }
 
 function verifyPages(pages, totalSites, orderedSites) {
@@ -737,13 +1106,19 @@ async function stylesVersion() {
 }
 
 async function main() {
-  if (SHOULD_SYNC) await sync();
+  if (SHOULD_SYNC) {
+    await sync();
+    await syncPrices();
+  }
   const assetVersion = await stylesVersion();
+  const priceData = await loadPrices();
   const data = JSON.parse(await readFile(DATA_PATH, "utf8"));
   validate(data);
   const updatedDate = date(data.updatedDate) || String(data.generatedAt || "").slice(0, 10) || shanghaiDate();
   const sites = data.sites.map(normalize).sort((a, b) => a.rank - b.rank);
   const totalPages = Math.ceil(sites.length / PAGE_SIZE);
+  const models = (priceData?.models ?? []).filter((model) => model.offers.length >= MIN_MODEL_OFFERS);
+  const modelSlugs = models.map((model) => model.slug);
   // 上游数据随时可能去掉某个模型的全部站点。零匹配的专题页只有一句废话，
   // 既没有内容可排也无法自证，直接不生成（并清掉旧目录），避免留下一堆空页。
   const matchedTopics = TOPICS
@@ -758,21 +1133,35 @@ async function main() {
     const page = index + 1;
     return renderPage({
       page, totalPages, sites: sites.slice(index * PAGE_SIZE, (index + 1) * PAGE_SIZE),
-      allSites: sites, updatedDate, activeTopics, assetVersion,
+      allSites: sites, updatedDate, activeTopics, assetVersion, models,
     });
   });
-  const sitemap = renderSitemap(totalPages, updatedDate, activeTopics);
-  const llmsTxt = renderLlmsTxt(sites, updatedDate, activeTopics);
+  const modelPages = models.map((model) => ({
+    model, html: renderModelPage({ model, models, updatedDate, assetVersion }),
+  }));
+  const modelsIndexHtml = models.length
+    ? renderModelsIndex({ models, updatedDate, assetVersion })
+    : null;
+  const sitemap = renderSitemap(totalPages, updatedDate, activeTopics, modelSlugs);
+  const llmsTxt = renderLlmsTxt(sites, updatedDate, activeTopics, models);
   verifyPages(pages, sites.length, sites);
   verifyDatasetStructuredData(pages[0]);
   pages.forEach((html, index) => verifyItemList(html, `第 ${index + 1} 页`));
   verifyTopicPages(topicPages);
-  verifySitemap(sitemap, activeTopics);
-  verifyLlmsTxt(llmsTxt, activeTopics);
+  verifySitemap(sitemap, activeTopics, modelSlugs);
+  verifyLlmsTxt(llmsTxt, activeTopics, modelSlugs);
+  if (models.length) {
+    verifyModelPages(modelPages, models);
+    verifyModelsIndex(modelsIndexHtml);
+    if (!pages[0].includes("/models/")) throw new Error("首页缺少指向模型价格页的内链");
+    for (const { topic, html } of topicPages) {
+      if (!html.includes("/models/")) throw new Error(`${topic.label} 缺少指向模型价格页的内链`);
+    }
+  }
   pages.forEach((html, index) => verifyMetaDescription(html, `第 ${index + 1} 页`));
   topicPages.forEach(({ topic, html }) => verifyMetaDescription(html, topic.label));
   if (CHECK_ONLY) {
-    process.stdout.write(`检查通过：${totalPages} 个榜单分页、${topicPages.length} 个关键词专题，${sites.length} 家站点\n`);
+    process.stdout.write(`检查通过：${totalPages} 个榜单分页、${topicPages.length} 个关键词专题、${modelPages.length} 个模型价格页，${sites.length} 家站点\n`);
     return;
   }
   await cleanOldPages(totalPages);
@@ -783,9 +1172,14 @@ async function main() {
     return atomicWrite(target, html);
   }));
   await Promise.all(topicPages.map(({ topic, html }) => atomicWrite(path.join(ROOT, topic.slug, "index.html"), html)));
+  if (modelsIndexHtml) {
+    await cleanOldModels(models);
+    await Promise.all(modelPages.map(({ model, html }) => atomicWrite(path.join(MODELS_ROOT, model.slug, "index.html"), html)));
+    await atomicWrite(path.join(MODELS_ROOT, "index.html"), modelsIndexHtml);
+  }
   await atomicWrite(SITEMAP_PATH, sitemap);
   await atomicWrite(LLMS_PATH, llmsTxt);
-  process.stdout.write(`已生成 ${totalPages} 个榜单分页、${topicPages.length} 个关键词专题，共 ${sites.length} 家站点\n`);
+  process.stdout.write(`已生成 ${totalPages} 个榜单分页、${topicPages.length} 个关键词专题、${modelPages.length} 个模型价格页，共 ${sites.length} 家站点\n`);
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1; });

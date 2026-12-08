@@ -23,6 +23,28 @@
 - [Kimi 中转站](https://zhongzhuanzhanrank.github.io/kimi-zhongzhuanzhan/): Kimi 中转站通常用于中文长文本、文件处理和对话场景。应核对 Moonshot 或 Kimi 具体模型、上下文长度、文件能力、工具调用和费用，避免只根据网页产品体验推断 API 能力。
 - [MiniMax 中转站](https://zhongzhuanzhanrank.github.io/minimax-zhongzhuanzhan/): MiniMax 中转站常用于文本、语音、视频和多模态应用。不同渠道对具体模型、异步任务、文件上传、结果回调和计费单位的支持可能不同，接入前应以实际接口文档和完整任务测试为准。
 
+## 模型价格对比
+- [模型 API 价格对比](https://zhongzhuanzhanrank.github.io/models/): 各模型的低/中/高输出价与覆盖站点数
+- [GPT-6.2 Sol 价格对比](https://zhongzhuanzhanrank.github.io/models/gpt62sol/): 71 家站点报价，最低输出价 ¥0.4 / 百万 tokens
+- [GPT-6.2 Astra 价格对比](https://zhongzhuanzhanrank.github.io/models/gpt62astra/): 72 家站点报价，最低输出价 ¥1.6 / 百万 tokens
+- [GPT-6 Astra 价格对比](https://zhongzhuanzhanrank.github.io/models/gpt6astra/): 66 家站点报价，最低输出价 ¥2 / 百万 tokens
+- [GPT 6.1 Sol 价格对比](https://zhongzhuanzhanrank.github.io/models/gpt61sol/): 64 家站点报价，最低输出价 ¥0.4 / 百万 tokens
+- [GPT 6 Sol 价格对比](https://zhongzhuanzhanrank.github.io/models/gpt6sol/): 51 家站点报价，最低输出价 ¥0.4 / 百万 tokens
+- [Opus 5.5 价格对比](https://zhongzhuanzhanrank.github.io/models/opus55/): 46 家站点报价，最低输出价 ¥2.4 / 百万 tokens
+- [DeepSeek V4.1 Flash 价格对比](https://zhongzhuanzhanrank.github.io/models/deepseekv41flash/): 46 家站点报价，最低输出价 ¥0.24 / 百万 tokens
+- [Sonnet 5.5 价格对比](https://zhongzhuanzhanrank.github.io/models/sonnet55/): 34 家站点报价，最低输出价 ¥1.2 / 百万 tokens
+- [Fable 5.2 价格对比](https://zhongzhuanzhanrank.github.io/models/fable52/): 32 家站点报价，最低输出价 ¥4.8 / 百万 tokens
+- [Grok 4.7 价格对比](https://zhongzhuanzhanrank.github.io/models/grok47/): 38 家站点报价，最低输出价 ¥0.084 / 百万 tokens
+- [Fable 5.1 价格对比](https://zhongzhuanzhanrank.github.io/models/fable51/): 31 家站点报价，最低输出价 ¥6 / 百万 tokens
+- [GPT-6.1 Terra 价格对比](https://zhongzhuanzhanrank.github.io/models/gpt61terra/): 27 家站点报价，最低输出价 ¥0.3 / 百万 tokens
+- [GLM 5.3 Flash 价格对比](https://zhongzhuanzhanrank.github.io/models/glm53flash/): 23 家站点报价，最低输出价 ¥0.252 / 百万 tokens
+- [GLM 5.3 价格对比](https://zhongzhuanzhanrank.github.io/models/glm53/): 16 家站点报价，最低输出价 ¥0.592 / 百万 tokens
+- [Gemini 4 Carbon 价格对比](https://zhongzhuanzhanrank.github.io/models/gemini4carbon/): 15 家站点报价，最低输出价 ¥5 / 百万 tokens
+- [Gemini 4 Neon 价格对比](https://zhongzhuanzhanrank.github.io/models/gemini4neon/): 14 家站点报价，最低输出价 ¥4.05 / 百万 tokens
+- [Kimi K3 价格对比](https://zhongzhuanzhanrank.github.io/models/kimik3/): 13 家站点报价，最低输出价 ¥17.8 / 百万 tokens
+- [Doubao-Seedance-2.0 价格对比](https://zhongzhuanzhanrank.github.io/models/seedance20/): 4 家站点报价，最低输出价 ¥31 / 百万 tokens
+- [Doubao-Seedance-2.5 价格对比](https://zhongzhuanzhanrank.github.io/models/doubao-seedance-2-5/): 3 家站点报价，最低输出价 ¥57.2 / 百万 tokens
+
 ## 数据
 - [data.json](https://zhongzhuanzhanrank.github.io/data.json): JSON 快照，字段包括 rank、name、url、establishedDate、modelCount、models、uptime、latencyMs、userRating、ratingCount、paymentMethods、supportsRefund、supportsInvoice
 - [数据许可](https://zhongzhuanzhanrank.github.io/dataset-license/): 数据使用条款

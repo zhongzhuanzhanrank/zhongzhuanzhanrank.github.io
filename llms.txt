@@ -11,8 +11,8 @@
 - [第 2 页](https://zhongzhuanzhanrank.github.io/page/2/): 排名 51–100
 
 ## 模型专题
-- [GPT 中转站](https://zhongzhuanzhanrank.github.io/gpt-zhongzhuanzhan/): GPT 中转站通常提供 OpenAI 兼容接口，适合接入 GPT 对话、结构化输出、工具调用和多模态能力。选择时应核对具体模型版本、Responses API 或 Chat Completions 兼容性，以及输入、输出和缓存是否分别计费。
-- [Claude 中转站](https://zhongzhuanzhanrank.github.io/claude-zhongzhuanzhan/): Claude 中转站面向 Claude 对话、长文本、代码和 Agent 场景。除了模型名称，还要检查 Anthropic 原生协议兼容、Prompt Caching、工具调用、长请求稳定性和不同 Claude 版本之间的映射是否透明。
+- [GPT 中转站](https://zhongzhuanzhanrank.github.io/gpt-zhongzhuanzhan/): GPT 中转站（又称 ChatGPT 中转站、GPT API 中转站或 AI 聊天中转站）通常提供 OpenAI 兼容接口，适合接入 GPT 对话、AI 聊天客户端、结构化输出、工具调用和多模态能力。选择时应核对具体 GPT 模型版本、Responses API 或 Chat Completions 兼容性，以及输入、输出和缓存是否分别计费。
+- [Claude 中转站](https://zhongzhuanzhanrank.github.io/claude-zhongzhuanzhan/): Claude 中转站面向 Claude 对话、长文本、代码和 Agent 场景（涵盖 Opus 5.5、Sonnet 5.5 等主力版本）。除了模型名称，还要检查 Anthropic 原生协议兼容、Prompt Caching、工具调用、长请求稳定性和不同 Claude 版本之间的映射是否透明。
 - [Claude Code 中转站](https://zhongzhuanzhanrank.github.io/claude-code-zhongzhuanzhan/): Claude Code 中转站需要承受长连接、大量上下文、工具调用和持续多轮请求，普通聊天接口可用不代表 Claude Code 稳定。重点测试缓存命中、长任务断流、并发限制、模型映射和高峰期响应。
 - [Codex 中转站](https://zhongzhuanzhanrank.github.io/codex-zhongzhuanzhan/): Codex 中转站主要服务代码生成、仓库分析和编程 Agent。应使用真实项目测试长任务成功率、工具调用、上下文缓存、并发和错误恢复，并确认接口对 Codex 客户端或相关 SDK 的支持方式。
 - [Gemini 中转站](https://zhongzhuanzhanrank.github.io/gemini-zhongzhuanzhan/): Gemini 中转站常用于多模态、长上下文、代码和内容处理。需要确认 Gemini 原生接口与 OpenAI 兼容接口的差异，并分别测试图片、文件、工具调用、安全过滤和具体 Gemini 模型版本。

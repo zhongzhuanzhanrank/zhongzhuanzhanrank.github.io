@@ -23,9 +23,7 @@ const BAIDU_TONGJI_SCRIPT = [
 ].join("\n");
 const DATASET_DESCRIPTION = "本数据集整理 AI API 中转站的综合排名、名称、公开资料链接、成立日期、模型覆盖、在线率、平均延迟、用户评分、支付方式、退款与发票政策，用于帮助开发者比较候选服务。缺失字段保留为空；排行榜仅供信息检索和初步筛选，正式使用前应独立核验站点状态、计费规则与数据处理政策。";
 const PAGE_SIZE = 50;
-// 第 3 页以后只是「第 N 页 + 50 条排名」的近重复内容，没有任何搜索需求，
-// 继续让它们进索引只会稀释抓取预算。保留可抓取（follow）与站内导航，但不收录。
-const INDEXABLE_PAGES = 2;
+// 保留全部分页可收录（index,follow）并写入 sitemap，承接排名 101–1095 名具体站点名称的长尾搜索流量。
 const SITE_NAME = "中转站排行";
 const UTM_SOURCE = "zhongzhuanzhanrank";
 const LLMS_PATH = path.join(ROOT, "llms.txt");
@@ -68,15 +66,25 @@ const FAQ = [
 const TOPICS = [
   {
     slug: "gpt-zhongzhuanzhan", label: "GPT 中转站", short: "GPT / OpenAI", terms: ["gpt", "openai"],
-    keywords: "GPT中转站,OpenAI中转站,ChatGPT API中转站,GPT API中转,OpenAI API代理",
-    intro: "GPT 中转站通常提供 OpenAI 兼容接口，适合接入 GPT 对话、结构化输出、工具调用和多模态能力。选择时应核对具体模型版本、Responses API 或 Chat Completions 兼容性，以及输入、输出和缓存是否分别计费。",
+    keywords: "GPT中转站,ChatGPT中转站,GPT API中转站,AI聊天中转站,GPT中转,OpenAI中转站,OpenAI API代理",
+    h1Sub: "ChatGPT 推荐",
+    priceProvider: "openai",
+    customTitle: (year, count) => `${year} GPT/ChatGPT 中转站推荐：${count} 家 API 中转站对比`,
+    customDescription: (year, count, uptime, latency, updatedDate) =>
+      `${year} 年收录 ${count} 家支持 GPT、ChatGPT 与 AI 聊天客户端的 API 中转站，中位在线率 ${uptime}、中位延迟 ${latency}。逐家列出模型覆盖、最新 GPT 模型实时报价、支付方式与退款发票政策，数据更新于 ${updatedDate}。`,
+    intro: "GPT 中转站（又称 ChatGPT 中转站、GPT API 中转站或 AI 聊天中转站）通常提供 OpenAI 兼容接口，适合接入 GPT 对话、AI 聊天客户端、结构化输出、工具调用和多模态能力。选择时应核对具体 GPT 模型版本、Responses API 或 Chat Completions 兼容性，以及输入、输出和缓存是否分别计费。",
     focus: ["核对 GPT 具体版本与上下文长度", "测试 Responses API、流式输出和工具调用", "确认图片、文件与结构化 JSON 支持", "复算输入、输出和缓存的实际费用"],
+    extraFaq: [
+      ["GPT 中转站、ChatGPT 中转站和 AI 聊天中转站有什么区别？", "日常搜索里这三个词大多指向同一类兼容 OpenAI 接口的第三方 API 中转服务：开发者常搜 GPT API 中转站用于程序调用与编程工具，个人用户常搜 ChatGPT 中转站或 AI 聊天中转站搭配开源聊天客户端（如 ChatBox、Cherry Studio、NextChat）按 Token 结算，无需海外信用卡即可使用最新 GPT 模型。"],
+      ["GPT API 中转站怎么接入 ChatGPT 聊天客户端？", "在中转站后台创建独立 API Key 并复制 Base URL（通常以 /v1 结尾），在聊天客户端或 SDK 中选择 OpenAI 兼容模式，填入地址、Key 与目标 GPT 模型名称即可。建议先跑一条短对话和一条流式长输出，核对模型版本与扣费明细无误后再充值使用。"],
+    ],
   },
   {
     slug: "claude-zhongzhuanzhan", label: "Claude 中转站", short: "Claude / Anthropic", terms: ["claude", "anthropic"],
-    keywords: "Claude中转站,Anthropic中转站,Claude API中转,Claude API代理,Claude模型中转",
-    intro: "Claude 中转站面向 Claude 对话、长文本、代码和 Agent 场景。除了模型名称，还要检查 Anthropic 原生协议兼容、Prompt Caching、工具调用、长请求稳定性和不同 Claude 版本之间的映射是否透明。",
-    focus: ["确认 Anthropic 原生协议或兼容层差异", "连续测试长输出和工具调用是否断流", "查看缓存写入、读取和普通输入明细", "核对 Sonnet、Opus 等版本映射"],
+    priceProvider: "anthropic",
+    keywords: "Claude中转站,Anthropic中转站,Claude API中转,Opus 5.5中转站,Sonnet 5.5中转站,Claude API代理,Claude模型中转",
+    intro: "Claude 中转站面向 Claude 对话、长文本、代码和 Agent 场景（涵盖 Opus 5.5、Sonnet 5.5 等主力版本）。除了模型名称，还要检查 Anthropic 原生协议兼容、Prompt Caching、工具调用、长请求稳定性和不同 Claude 版本之间的映射是否透明。",
+    focus: ["确认 Anthropic 原生协议或兼容层差异", "连续测试长输出和工具调用是否断流", "查看缓存写入、读取和普通输入明细", "核对 Opus 5.5、Sonnet 5.5 等版本映射"],
   },
   {
     slug: "claude-code-zhongzhuanzhan", label: "Claude Code 中转站", short: "Claude Code", terms: ["claude code"],
@@ -92,25 +100,29 @@ const TOPICS = [
   },
   {
     slug: "gemini-zhongzhuanzhan", label: "Gemini 中转站", short: "Gemini", terms: ["gemini"],
-    keywords: "Gemini中转站,Google Gemini API中转,Gemini API代理,Gemini国内直连,Gemini模型中转",
+    priceProvider: "google",
+    keywords: "Gemini中转站,Google Gemini API中转,Gemini 4中转站,Gemini API代理,Gemini国内直连,Gemini模型中转",
     intro: "Gemini 中转站常用于多模态、长上下文、代码和内容处理。需要确认 Gemini 原生接口与 OpenAI 兼容接口的差异，并分别测试图片、文件、工具调用、安全过滤和具体 Gemini 模型版本。",
     focus: ["确认原生 Gemini 或 OpenAI 兼容协议", "测试图片、文件和多模态输入", "核对安全过滤与错误返回是否透明", "检查具体模型版本和上下文限制"],
   },
   {
     slug: "deepseek-zhongzhuanzhan", label: "DeepSeek 中转站", short: "DeepSeek", terms: ["deepseek"],
-    keywords: "DeepSeek中转站,DeepSeek API中转,DeepSeek API代理,DeepSeek国内接口,DeepSeek模型中转",
+    priceProvider: "deepseek",
+    keywords: "DeepSeek中转站,DeepSeek API中转,DeepSeek V4.1中转站,DeepSeek API代理,DeepSeek国内接口,DeepSeek模型中转",
     intro: "DeepSeek 中转站适合对话、推理和代码任务。不同渠道可能在模型版本、推理内容、上下文、并发和价格上存在差异，应核对模型标识、输出字段、限流政策和账单明细。",
     focus: ["核对 Chat、Reasoner 等模型标识", "测试推理输出和兼容字段", "比较高峰期限流与响应波动", "确认官方价格、渠道倍率和最终扣费"],
   },
   {
     slug: "glm-zhongzhuanzhan", label: "GLM 中转站", short: "GLM / 智谱", terms: ["glm", "智谱"],
-    keywords: "GLM中转站,智谱中转站,GLM API中转,智谱AI API代理,GLM模型接口",
+    priceProvider: "zhipu",
+    keywords: "GLM中转站,智谱中转站,GLM 5.3中转站,GLM API中转,智谱AI API代理,GLM模型接口",
     intro: "GLM 中转站主要提供智谱 GLM 系列模型的统一 API 接入。应确认具体 GLM 版本、工具调用、结构化输出、视觉能力和上下文限制，并检查站点是否直接标明上游渠道与计费规则。",
     focus: ["核对 GLM 具体型号而非笼统厂商名", "测试工具调用、JSON 和视觉能力", "确认上下文、并发与速率限制", "检查智谱原生能力在兼容接口中的差异"],
   },
   {
     slug: "grok-zhongzhuanzhan", label: "Grok 中转站", short: "Grok / xAI", terms: ["grok", "xai"],
-    keywords: "Grok中转站,xAI中转站,Grok API中转,Grok API代理,Grok模型接口",
+    priceProvider: "xai",
+    keywords: "Grok中转站,xAI中转站,Grok 4.7中转站,Grok API中转,Grok API代理,Grok模型接口",
     intro: "Grok 中转站提供 xAI 模型的第三方接入。由于版本更新和渠道变化较快，应重点确认模型名称、上下文、多模态能力、工具调用和实时信息能力是否与宣传一致。",
     focus: ["核对 Grok 版本与实际上游模型", "测试多模态和工具调用能力", "观察版本更新后的兼容与价格变化", "避免仅凭模型名称判断渠道质量"],
   },
@@ -122,7 +134,8 @@ const TOPICS = [
   },
   {
     slug: "kimi-zhongzhuanzhan", label: "Kimi 中转站", short: "Kimi / 月之暗面", terms: ["kimi", "月之暗面"],
-    keywords: "Kimi中转站,月之暗面中转站,Kimi API中转,Moonshot API代理,Kimi模型接口",
+    priceProvider: "moonshot",
+    keywords: "Kimi中转站,月之暗面中转站,Kimi K3中转站,Kimi API中转,Moonshot API代理,Kimi模型接口",
     intro: "Kimi 中转站通常用于中文长文本、文件处理和对话场景。应核对 Moonshot 或 Kimi 具体模型、上下文长度、文件能力、工具调用和费用，避免只根据网页产品体验推断 API 能力。",
     focus: ["确认 Kimi 与 Moonshot API 模型映射", "测试中文长文本和文件处理", "检查上下文长度与超限行为", "区分网页会员能力和 API 计费"],
   },
@@ -451,12 +464,10 @@ function renderHomeContent(dateText) {
 }
 
 function organizationNode() {
-  // Dataset 的 creator/publisher 一直在引用 #organization，但图里从未定义它。
-  // 补上实体节点（含 logo 与 sameAs），Google 才能把站点当成一个可识别的品牌实体。
+  // 保持独立站点品牌实体，不挂载跨站同源仓库的 sameAs 指纹。
   return {
     "@type": "Organization", "@id": `${ORIGIN}/#organization`, name: SITE_NAME, url: `${ORIGIN}/`,
     logo: { "@type": "ImageObject", url: `${ORIGIN}/og-image.png`, width: 1200, height: 630 },
-    sameAs: ["https://github.com/hvoyai/awesome-ai-api"],
   };
 }
 
@@ -510,6 +521,7 @@ function structuredData({ page, canonical, title, description, sites, totalSites
 
 function topicFaq(topic) {
   return [
+    ...(topic.extraFaq ?? []),
     [`${topic.label}应该怎么选择？`, `先确认候选站明确支持所需模型和接口，再用真实任务测试流式输出、工具调用、上下文、成功率和账单。${topic.focus.join("；")}。不要只依据首页价格或一次短对话决定长期使用。`],
     [`${topic.label}的价格应该怎样比较？`, "统一换算充值比例、输入价格、输出价格、缓存读写、模型倍率和用户分组倍率，再复算一条实际请求。余额显示为美元不代表等同官方美元，低倍率也不代表所有模型和渠道价格相同。"],
     [`${topic.label}适合直接用于生产环境吗？`, "个人学习和可随时迁移的任务可以先小额测试。生产环境还需要评估数据隐私、服务主体、日志政策、限流、故障公告、合同和备用供应商；涉及敏感数据或强 SLA 时应优先考虑官方 API 或企业服务。"],
@@ -568,20 +580,47 @@ function topicStructuredData({ topic, canonical, title, description, sites, tota
   }] }, null, 2).replaceAll("<", "\\u003c");
 }
 
-function renderTopicPage({ topic, sites, allMatches, updatedDate, activeTopics = TOPICS, assetVersion = "dev" }) {
+function renderTopicPriceTable(topic, models, updatedDate) {
+  if (!topic.priceProvider || !models.length) return "";
+  const matched = models.filter((model) => model.provider.toLowerCase() === topic.priceProvider.toLowerCase());
+  if (!matched.length) return "";
+  const modelFamily = topic.short.split(" / ")[0];
+  const rows = matched.map((model) => {
+    const stats = modelStats(model);
+    const minSiteName = stats.minSite?.name || "—";
+    return `<tr>
+  <th scope="row"><a href="/models/${model.slug}/">${escapeHtml(model.name)}</a><small>${model.context ? `${escapeHtml(model.context)} · ` : ""}${model.siteCount} 家站点报价</small></th>
+  <td class="price-out">${formatCny(stats.min)}</td>
+  <td>${formatCny(stats.medianOut)}</td>
+  <td>${escapeHtml(minSiteName)}</td>
+  <td>${stats.medianLatency === null ? "—" : formatMs(stats.medianLatency)}</td>
+</tr>`;
+  }).join("\n");
+  return `<section class="ranking shell" id="topic-prices" aria-labelledby="topic-prices-title"><div class="section-heading section-heading--split"><div><p>LIVE MODEL PRICES / ${escapeHtml(topic.short)}</p><h2 id="topic-prices-title">${escapeHtml(modelFamily)} 模型实时报价对比</h2></div><p>每日实测 ${matched.length} 个主流模型 · 单位：人民币元 / 百万输出 tokens · 更新于 <time datetime="${updatedDate}">${updatedDate}</time></p></div>
+<div class="price-table-wrap"><table class="price-table"><caption class="visually-hidden">${escapeHtml(modelFamily)} 各模型在中转站的实时输出报价对比</caption><thead><tr><th scope="col">模型 / 覆盖站点</th><th scope="col">最低输出价</th><th scope="col">中位输出价</th><th scope="col">最低报价站点</th><th scope="col">中位延迟</th></tr></thead><tbody>${rows}</tbody></table></div>
+<div class="topic-more"><p>点击上方模型名称可查看逐家渠道的输入价、输出价、官方价比例与最近测试记录。</p><a class="primary-link" href="/models/">查看全部 ${models.length} 个模型比价 <span>→</span></a></div></section>`;
+}
+
+function renderTopicPage({ topic, sites, allMatches, updatedDate, activeTopics = TOPICS, assetVersion = "dev", models = [] }) {
   const year = updatedDate.slice(0, 4);
   const canonical = `${ORIGIN}/${topic.slug}/`;
   const stats = topicStats(allMatches);
+  const uptimeText = stats.uptime === null ? "暂无" : formatUptime(stats.uptime);
+  const latencyText = stats.latency === null ? "暂无" : formatLatency(stats.latency);
   // 搜索结果里真正抢点击的是这几项：精确命中查询词在前、具体家数、在线率/延迟中位数、更新日期。
   // 标题里的核心词去掉空格（「Claude中转站」），与用户实际输入的查询串一致。
-  const title = `${topic.label.replace(" 中转站", "中转站")}推荐排行榜 ${year}：${allMatches.length} 家在线率与延迟对比`;
-  const description = `${year} 年收录 ${allMatches.length} 家公开资料支持 ${topic.short} 的 AI API 中转站，中位在线率 ${stats.uptime === null ? "暂无" : formatUptime(stats.uptime)}、中位延迟 ${stats.latency === null ? "暂无" : formatLatency(stats.latency)}。逐家列出排名、模型数量、支付方式与退款发票政策，数据更新于 ${updatedDate}，榜单口径公开可复算。`;
+  const title = topic.customTitle
+    ? topic.customTitle(year, allMatches.length)
+    : `${topic.label.replace(" 中转站", "中转站")}推荐排行榜 ${year}：${allMatches.length} 家在线率与延迟对比`;
+  const description = topic.customDescription
+    ? topic.customDescription(year, allMatches.length, uptimeText, latencyText, updatedDate)
+    : `${year} 年收录 ${allMatches.length} 家公开资料支持 ${topic.short} 的 AI API 中转站，中位在线率 ${uptimeText}、中位延迟 ${latencyText}。逐家列出排名、模型数量、支付方式与退款发票政策，数据更新于 ${updatedDate}，榜单口径公开可复算。`;
   const faq = topicFaq(topic);
   const jsonLd = topicStructuredData({ topic, canonical, title, description, sites, totalMatches: allMatches.length, updatedDate });
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="content-language" content="zh-CN">
   <title>${escapeHtml(title)}</title><meta name="description" content="${escapeHtml(description)}"><meta name="keywords" content="${escapeHtml(topic.keywords)},AI中转站,API中转站,大模型中转站">
   <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><meta name="theme-color" content="#111827">
   <link rel="canonical" href="${canonical}"><link rel="alternate" hreflang="zh-CN" href="${canonical}"><link rel="alternate" hreflang="x-default" href="${canonical}">
@@ -597,12 +636,13 @@ function renderTopicPage({ topic, sites, allMatches, updatedDate, activeTopics =
 <header class="header"><div class="shell nav"><a class="brand" href="../" aria-label="中转站排行首页"><span class="logo">ZR</span><span><b>中转站排行</b><small>AI RELAY DIRECTORY</small></span></a><nav aria-label="主导航"><a href="../#ranking">排行榜</a><a href="../models/">模型价格</a><a href="../#method">怎么选</a><a href="../#faq">常见问题</a></nav></div></header>
 <main id="main">
 <nav class="breadcrumbs" aria-label="面包屑"><a href="../">AI 中转站排行榜</a><span aria-hidden="true">/</span><span aria-current="page">${escapeHtml(topic.label)}</span></nav>
-<section class="hero shell topic-hero"><div><p class="kicker">${year} · ${escapeHtml(topic.short.toUpperCase())} DIRECTORY</p><h1>${escapeHtml(topic.label)}<br><em>推荐排行榜</em></h1><p class="lead">${escapeHtml(topic.intro)}</p><a class="primary-link" href="#topic-ranking">查看候选站 <span>↓</span></a></div><aside class="snapshot"><strong>${allMatches.length}</strong><span>家公开资料提及相关模型的站点</span><dl><div><dt>本页展示</dt><dd>${sites.length} 家</dd></div><div><dt>综合榜单</dt><dd>${allMatches.length} 家</dd></div><div><dt>更新时间</dt><dd>${updatedDate}</dd></div></dl></aside></section>
+<section class="hero shell topic-hero"><div><p class="kicker">${year} · ${escapeHtml(topic.short.toUpperCase())} DIRECTORY</p><h1>${escapeHtml(topic.label)}<br><em>${escapeHtml(topic.h1Sub || "推荐排行榜")}</em></h1><p class="lead">${escapeHtml(topic.intro)}</p><a class="primary-link" href="#topic-ranking">查看候选站 <span>↓</span></a></div><aside class="snapshot"><strong>${allMatches.length}</strong><span>家公开资料提及相关模型的站点</span><dl><div><dt>本页展示</dt><dd>${sites.length} 家</dd></div><div><dt>综合榜单</dt><dd>${allMatches.length} 家</dd></div><div><dt>更新时间</dt><dd>${updatedDate}</dd></div></dl></aside></section>
 <section class="signals"><div class="shell">${topic.focus.map((item, index) => `<p><b>0${index + 1}</b> ${escapeHtml(item)}</p>`).join("")}</div></section>
 ${renderTopicNav(topic.slug, activeTopics)}
-<section class="topic-evidence shell" aria-labelledby="topic-evidence-title"><div><p>TOPIC DATA / ${escapeHtml(topic.short)}</p><h2 id="topic-evidence-title">本专题候选数据概览</h2><span>以下统计仅来自当前公开资料匹配结果，用于了解样本覆盖，不代表所有候选站都已完成模型真实性验证。</span></div><dl><div><dt>公开匹配</dt><dd>${stats.total} 家</dd><small>页面展示前 ${sites.length} 家</small></div><div><dt>在线率中位数</dt><dd>${stats.uptime === null ? "暂无" : formatUptime(stats.uptime)}</dd><small>样本 ${stats.uptimeSamples}/${stats.total}</small></div><div><dt>延迟中位数</dt><dd>${stats.latency === null ? "暂无" : formatLatency(stats.latency)}</dd><small>样本 ${stats.latencySamples}/${stats.total}</small></div><div><dt>模型数量中位数</dt><dd>${stats.modelCount === null ? "暂无" : `${number.format(stats.modelCount)} 个`}</dd><small>样本 ${stats.modelCountSamples}/${stats.total}</small></div></dl></section>
+<section class="topic-evidence shell" aria-labelledby="topic-evidence-title"><div><p>TOPIC DATA / ${escapeHtml(topic.short)}</p><h2 id="topic-evidence-title">本专题候选数据概览</h2><span>以下统计仅来自当前公开资料匹配结果，用于了解样本覆盖，不代表所有候选站都已完成模型真实性验证。</span></div><dl><div><dt>公开匹配</dt><dd>${stats.total} 家</dd><small>页面展示前 ${sites.length} 家</small></div><div><dt>在线率中位数</dt><dd>${uptimeText}</dd><small>样本 ${stats.uptimeSamples}/${stats.total}</small></div><div><dt>延迟中位数</dt><dd>${latencyText}</dd><small>样本 ${stats.latencySamples}/${stats.total}</small></div><div><dt>模型数量中位数</dt><dd>${stats.modelCount === null ? "暂无" : `${number.format(stats.modelCount)} 个`}</dd><small>样本 ${stats.modelCountSamples}/${stats.total}</small></div></dl></section>
 <section class="topic-guide shell" aria-labelledby="topic-guide-title"><div><p>KEYWORD GUIDE</p><h2 id="topic-guide-title">选择 ${escapeHtml(topic.label)} 要检查什么</h2></div><p>${escapeHtml(topic.intro)} 本专题只依据公开资料建立候选列表，不保证每个站点的全部模型始终可用。正式使用前应核对模型列表和当期价格，并用自己的客户端完成真实任务测试。</p><div class="topic-checks">${topic.focus.map((item, index) => `<article><b>0${index + 1}</b><h3>${escapeHtml(item)}</h3><p>保存请求时间、模型名、用量、错误码与扣费结果，便于在不同站点之间做可复现比较。</p></article>`).join("")}</div></section>
 <section class="ranking shell" id="topic-ranking" aria-labelledby="topic-ranking-title"><div class="section-heading section-heading--split"><div><p>TOPIC RANKING / ${escapeHtml(topic.short)}</p><h2 id="topic-ranking-title">${escapeHtml(topic.label)}候选站</h2></div><p>展示综合榜单中前 ${sites.length} 家相关站点，共匹配 ${allMatches.length} 家 · 数据更新 <time datetime="${updatedDate}">${updatedDate}</time></p></div><div class="station-list">${sites.map((site) => renderSite(site, topic.slug)).join("\n")}</div><div class="topic-more"><p>候选列表按本站综合榜单顺序展示。模型与价格可能变化，请点击来源详情核对最新信息。</p><a class="primary-link" href="../#ranking">查看完整 AI 中转站排行榜 <span>→</span></a></div></section>
+${renderTopicPriceTable(topic, models, updatedDate)}
 <section class="faq shell topic-faq" aria-labelledby="topic-faq-title"><div class="section-heading"><p>MODEL FAQ</p><h2 id="topic-faq-title">${escapeHtml(topic.label)}常见问题</h2></div><div class="faq-list">${faq.map(([question, answer]) => `<details><summary>${escapeHtml(question)}</summary><p>${escapeHtml(answer)}</p></details>`).join("")}</div></section>
 ${renderRelatedTopics(topic, activeTopics)}
 </main>
@@ -617,27 +657,24 @@ function renderPage({ page, totalPages, sites, allSites, updatedDate, activeTopi
   const last = first + sites.length - 1;
   const canonical = `${ORIGIN}${pagePath(page)}`;
   const title = page === 1
-    ? `2026 AI 中转站推荐排行榜｜${allSites.length} 家 GPT/Claude 中转站对比`
+    ? `${year} AI 中转站排行榜｜${allSites.length} 家 API/GPT/Claude/Gemini 中转站推荐`
     : `AI 中转站排行榜第 ${page} 页：排名 ${first}–${last}（${updatedDate.slice(0, 7)} 更新）`;
   const description = page === 1
-    ? `${year} 年 ${Number(updatedDate.slice(5, 7))} 月更新：收录 ${allSites.length} 家 AI 中转站，逐家列出在线率、平均延迟、模型覆盖、支付方式与退款发票政策，附选择方法、费用复算公式和 30 分钟验收清单，帮你在 GPT、Claude、Gemini、GLM 中转站之间快速筛选。`
+    ? `${year} 年 ${Number(updatedDate.slice(5, 7))} 月更新：收录 ${allSites.length} 家 AI 中转站与 API 中转站，逐家列出在线率、平均延迟、模型覆盖、支付方式与退款发票政策，附选择方法、费用复算公式和 30 分钟验收清单，帮你在 GPT/ChatGPT、Claude、Gemini、GLM 中转站之间快速筛选。`
     : `${year} 年 ${Number(updatedDate.slice(5, 7))} 月更新：AI 中转站排行榜第 ${page} 页，按综合排名列出第 ${first}–${last} 名共 ${sites.length} 家 GPT、Claude、Gemini、GLM、DeepSeek 等 API 中转服务，逐一展示在线率、响应延迟、模型数量、支付方式和服务政策，便于横向比较。`;
   const previous = page > 1 ? `${ORIGIN}${pagePath(page - 1)}` : "";
-  // rel=next 只串到可收录的分页；指向 noindex 页面会让分页信号自相矛盾。
-  const next = page < Math.min(totalPages, INDEXABLE_PAGES) ? `${ORIGIN}${pagePath(page + 1)}` : "";
+  const next = page < totalPages ? `${ORIGIN}${pagePath(page + 1)}` : "";
   const jsonLd = structuredData({ page, canonical, title, description, sites, totalSites: allSites.length, updatedDate });
-  const robots = page <= INDEXABLE_PAGES
-    ? "index,follow,max-image-preview:large,max-snippet:-1"
-    : "noindex,follow";
+  const robots = "index,follow,max-image-preview:large,max-snippet:-1";
   const hero = page === 1
-    ? `<p class="kicker">${year} · GPT / CLAUDE / GEMINI / GLM</p><h1>AI 中转站<br><em>推荐排行榜</em></h1><p class="lead">本人长期亲自体验，帮助您找到最好的 ChatGPT（Codex）、GPT、Claude、Gemini、GLM、Kimi、Qwen 中转站。当前收录 ${allSites.length} 家，逐家对比在线率、延迟、模型覆盖与退款政策。</p><a class="primary-link" href="#ranking">查看排行榜 <span>↓</span></a>`
+    ? `<p class="kicker">${year} · API / GPT / CHATGPT / CLAUDE / GEMINI / GLM</p><h1>AI 中转站<br><em>排行榜</em></h1><p class="lead">本人长期亲自体验，帮助您找到最好的 API 中转站及 ChatGPT（Codex）、GPT、Claude、Gemini、GLM、Kimi、Qwen 中转站。当前收录 ${allSites.length} 家，逐家对比在线率、延迟、模型覆盖与退款政策。</p><a class="primary-link" href="#ranking">查看排行榜 <span>↓</span></a>`
     : `<p class="kicker">RANKING PAGE ${String(page).padStart(2, "0")}</p><h1>AI 中转站排行<br><em>第 ${page} 页</em></h1><p class="lead">本页展示综合排名 ${first}–${last}。完整选择方法和常见问题可返回首页查看。</p><a class="primary-link" href="${root}/#method">阅读选择方法 <span>→</span></a>`;
 
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>${escapeHtml(title)}</title><meta name="description" content="${escapeHtml(description)}"><meta name="keywords" content="AI中转站,GPT中转站,Claude中转站,GLM中转站,Gemini中转站,DeepSeek中转站,Codex中转站,Claude Code中转站,Grok中转站,MiniMax中转站,Qwen中转站,Kimi中转站,API中转站">
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="content-language" content="zh-CN">
+  <title>${escapeHtml(title)}</title><meta name="description" content="${escapeHtml(description)}"><meta name="keywords" content="AI中转站,API中转站,GPT中转站,ChatGPT中转站,AI聊天中转站,中转站推荐,Claude中转站,GLM中转站,Gemini中转站,DeepSeek中转站,Codex中转站,Claude Code中转站,Grok中转站,MiniMax中转站,Qwen中转站,Kimi中转站">
   <meta name="robots" content="${robots}"><meta name="theme-color" content="#111827">
   <link rel="canonical" href="${canonical}"><link rel="alternate" hreflang="zh-CN" href="${canonical}"><link rel="alternate" hreflang="x-default" href="${canonical}">
   ${previous ? `<link rel="prev" href="${previous}">` : ""}${next ? `<link rel="next" href="${next}">` : ""}
@@ -779,7 +816,7 @@ function renderModelPage({ model, models, updatedDate, assetVersion }) {
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="content-language" content="zh-CN">
   <title>${escapeHtml(title)}</title><meta name="description" content="${escapeHtml(description)}"><meta name="keywords" content="${escapeHtml(model.name)}价格,${escapeHtml(model.name)}中转站,${escapeHtml(model.name)}API价格,${escapeHtml(model.name)}报价,中转站价格对比">
   <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><meta name="theme-color" content="#111827">
   <link rel="canonical" href="${canonical}"><link rel="alternate" hreflang="zh-CN" href="${canonical}"><link rel="alternate" hreflang="x-default" href="${canonical}">
@@ -819,7 +856,7 @@ function renderModelsIndex({ models, updatedDate, assetVersion }) {
   <td class="price-out">${formatCny(stats.min)}</td>
   <td>${formatCny(stats.medianOut)}</td>
   <td>${formatCny(stats.max)}</td>
-  <td>${stats.siteCount}</td>
+  <td>${model.siteCount}</td>
   <td>${stats.medianLatency === null ? "—" : formatMs(stats.medianLatency)}</td>
 </tr>`;
   }).join("\n");
@@ -847,7 +884,7 @@ function renderModelsIndex({ models, updatedDate, assetVersion }) {
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="content-language" content="zh-CN">
   <title>${escapeHtml(title)}</title><meta name="description" content="${escapeHtml(description)}"><meta name="keywords" content="模型价格对比,API价格,中转站价格,Claude价格,GPT价格,Gemini价格,百万tokens价格">
   <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><meta name="theme-color" content="#111827">
   <link rel="canonical" href="${canonical}"><link rel="alternate" hreflang="zh-CN" href="${canonical}"><link rel="alternate" hreflang="x-default" href="${canonical}">
@@ -908,9 +945,11 @@ function verifyModelPages(entries, models) {
 }
 
 function renderSitemap(totalPages, updatedDate, activeTopics = TOPICS, modelSlugs = []) {
-  const indexablePages = Math.min(totalPages, INDEXABLE_PAGES);
   const urls = [
-    ...Array.from({ length: indexablePages }, (_, index) => ({ loc: `${ORIGIN}${pagePath(index + 1)}`, priority: index === 0 ? "1.0" : "0.6" })),
+    ...Array.from({ length: totalPages }, (_, index) => ({
+      loc: `${ORIGIN}${pagePath(index + 1)}`,
+      priority: index === 0 ? "1.0" : index === 1 ? "0.6" : "0.5",
+    })),
     ...activeTopics.map((topic) => ({ loc: `${ORIGIN}/${topic.slug}/`, priority: "0.9" })),
     { loc: `${ORIGIN}/models/`, priority: "0.9" },
     ...modelSlugs.map((slug) => ({ loc: `${ORIGIN}/models/${slug}/`, priority: "0.8" })),
@@ -956,14 +995,11 @@ ${top}
 `;
 }
 
-function verifySitemap(sitemap, activeTopics = TOPICS, modelSlugs = []) {
+function verifySitemap(sitemap, totalPages, activeTopics = TOPICS, modelSlugs = []) {
   const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => match[1]);
   if (!locs.length) throw new Error("sitemap 为空");
-  for (const loc of locs) {
-    const pageMatch = /\/page\/(\d+)\/$/.exec(loc);
-    if (pageMatch && Number(pageMatch[1]) > INDEXABLE_PAGES) {
-      throw new Error(`sitemap 不应收录第 ${pageMatch[1]} 页（已设为 noindex）`);
-    }
+  for (let page = 1; page <= totalPages; page += 1) {
+    if (!locs.includes(`${ORIGIN}${pagePath(page)}`)) throw new Error(`sitemap 缺少第 ${page} 页`);
   }
   for (const topic of activeTopics) {
     if (!locs.includes(`${ORIGIN}/${topic.slug}/`)) throw new Error(`sitemap 缺少专题 ${topic.slug}`);
@@ -1024,8 +1060,9 @@ function verifyPages(pages, totalSites, orderedSites) {
     if (!html.includes(`<link rel="canonical" href="${ORIGIN}${pagePath(page)}">`)) throw new Error(`第 ${page} 页 canonical 错误`);
     if (/rel="[^"]*noreferrer/.test(html)) throw new Error(`第 ${page} 页仍包含 noreferrer`);
     const robots = html.match(/<meta name="robots" content="([^"]+)"/)?.[1] || "";
-    if (page > INDEXABLE_PAGES && !robots.includes("noindex")) throw new Error(`第 ${page} 页应为 noindex，当前 robots=${robots}`);
-    if (page <= INDEXABLE_PAGES && robots.includes("noindex")) throw new Error(`第 ${page} 页不应为 noindex`);
+    if (!robots.includes("index,follow") || robots.includes("noindex")) throw new Error(`第 ${page} 页应为 index,follow，当前 robots=${robots}`);
+    if (!html.includes('<meta http-equiv="content-language" content="zh-CN">')) throw new Error(`第 ${page} 页缺少 content-language`);
+    if (html.includes("hvoyai/awesome-ai-api")) throw new Error(`第 ${page} 页不应包含跨站同源 sameAs 指纹`);
     for (const link of html.matchAll(/href="(https:\/\/(?:www\.)?(?:hvoy\.ai|hvoyai\.com)\/sites\/[^"]+)"[^>]*rel="([^"]+)"[^>]*referrerpolicy="([^"]+)"/g)) {
       if (link[2] !== "nofollow noopener" || link[3] !== "origin") throw new Error(`第 ${page} 页外链策略错误`);
     }
@@ -1087,6 +1124,16 @@ function verifyTopicPages(topicPages) {
     if (!html.includes("station-cta")) throw new Error(`${topic.label} 缺少卡片主行动按钮`);
     if (/<h2 id="station-\d+"/.test(html)) throw new Error(`${topic.label} 站点标题不应用 h2`);
     if (!html.includes("related-topics")) throw new Error(`${topic.label} 缺少相关专题内链`);
+    if (!html.includes('<meta http-equiv="content-language" content="zh-CN">')) throw new Error(`${topic.label} 缺少 content-language`);
+    if (html.includes("hvoyai/awesome-ai-api")) throw new Error(`${topic.label} 不应包含跨站同源 sameAs 指纹`);
+    if (topic.priceProvider && !html.includes("price-table")) {
+      throw new Error(`${topic.label} 缺少对应厂商的实时模型报价表`);
+    }
+    if (topic.slug === "gpt-zhongzhuanzhan") {
+      if (!html.includes("ChatGPT") || !html.includes("AI 聊天中转站")) {
+        throw new Error("gpt-zhongzhuanzhan 缺少 ChatGPT / AI 聊天中转站词根");
+      }
+    }
     JSON.parse(html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)?.[1] || "");
     verifyItemList(html, topic.label);
     const title = html.match(/<title>([^<]+)<\/title>/)?.[1] || "";
@@ -1127,7 +1174,7 @@ async function main() {
   const activeTopics = matchedTopics.map(({ topic }) => topic);
   const topicPages = matchedTopics.map(({ topic, matches }) => ({
     topic, matches,
-    html: renderTopicPage({ topic, sites: matches.slice(0, PAGE_SIZE), allMatches: matches, updatedDate, activeTopics, assetVersion }),
+    html: renderTopicPage({ topic, sites: matches.slice(0, PAGE_SIZE), allMatches: matches, updatedDate, activeTopics, assetVersion, models }),
   }));
   const pages = Array.from({ length: totalPages }, (_, index) => {
     const page = index + 1;
@@ -1148,7 +1195,7 @@ async function main() {
   verifyDatasetStructuredData(pages[0]);
   pages.forEach((html, index) => verifyItemList(html, `第 ${index + 1} 页`));
   verifyTopicPages(topicPages);
-  verifySitemap(sitemap, activeTopics, modelSlugs);
+  verifySitemap(sitemap, totalPages, activeTopics, modelSlugs);
   verifyLlmsTxt(llmsTxt, activeTopics, modelSlugs);
   if (models.length) {
     verifyModelPages(modelPages, models);

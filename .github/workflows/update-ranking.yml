@@ -6,6 +6,11 @@ on:
   schedule:
     - cron: "29 1,5,9,13 * * *" # 09:29, 13:29, 17:29, 21:29 Asia/Shanghai
   workflow_dispatch:
+    inputs:
+      indexnow_paths:
+        description: '仅重大内容更新时填写站内规范路径，空格分隔；留空只比较 URL 增删'
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -18,6 +23,8 @@ jobs:
   update:
     if: github.ref == 'refs/heads/main' && github.repository == 'zhongzhuanzhanrank/zhongzhuanzhanrank.github.io'
     runs-on: ubuntu-latest
+    outputs:
+      indexnow_urls: ${{ steps.indexnow.outputs.urls }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -39,6 +46,17 @@ jobs:
 
       - name: Package verified public files only
         run: python3 -I scripts/package-pages.py
+      - name: Compare canonical URLs with the site before deployment
+        id: indexnow
+        env:
+          INDEXNOW_PATHS: ${{ inputs.indexnow_paths }}
+        run: |
+          if changes=$(node scripts/indexnow.mjs --plan dist/sitemap.xml); then
+            if [ -n "$changes" ]; then printf '%s\n' "$changes" >> "$GITHUB_OUTPUT"; fi
+          else
+            echo "::warning::IndexNow skipped: cannot establish a safe URL delta"
+          fi
+
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist
@@ -55,3 +73,21 @@ jobs:
     steps:
       - id: pages
         uses: actions/deploy-pages@v5
+
+  notify-indexnow:
+    needs: [update, deploy]
+    if: success() && github.run_attempt == 1 && needs.update.outputs.indexnow_urls != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Submit changed URLs to IndexNow once
+        env:
+          INDEXNOW_URLS: ${{ needs.update.outputs.indexnow_urls }}
+        run: node scripts/indexnow.mjs --submit

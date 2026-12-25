@@ -1,45 +1,79 @@
-// 把 sitemap.xml 里的全部 URL 提交给 IndexNow（Bing / Yandex / Seznam 等共享接口）。
-// 用法：node scripts/indexnow.mjs            → 提交
-//       node scripts/indexnow.mjs --dry-run  → 只打印，不发请求
 import { readFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
 
-const KEY = "d3800422c24f40198ef8529da8c314be";
-const ORIGIN = "https://zhongzhuanzhanrank.github.io";
-const HOST = new URL(ORIGIN).host;
-const KEY_LOCATION = `${ORIGIN}/${KEY}.txt`;
-const ENDPOINT = "https://api.indexnow.org/indexnow";
-const SHOULD_SUBMIT = !process.argv.includes("--dry-run");
+const host = "zhongzhuanzhanrank.github.io";
+const origin = `https://${host}`;
+const key = "d3800422c24f40198ef8529da8c314be";
+const keyLocation = `${origin}/${key}.txt`;
 
-const sitemap = await readFile(new URL("../sitemap.xml", import.meta.url), "utf8");
-const urlList = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => match[1]).filter((url) => url.startsWith(`${ORIGIN}/`));
-if (!urlList.length) throw new Error("sitemap.xml 中没有可提交的 URL");
-if (urlList.length > 10000) throw new Error(`单次最多提交 10000 条，当前 ${urlList.length}`);
-
-// 提交前确认 key 文件真的能访问到，否则接口会返回 403。
-if (SHOULD_SUBMIT) {
-  const keyResponse = await fetch(KEY_LOCATION);
-  const keyBody = (await keyResponse.text()).trim();
-  if (!keyResponse.ok || !keyBody.includes(KEY)) {
-    throw new Error(`key 文件不可用：${keyResponse.status} ${KEY_LOCATION}（内容是否包含 key：${keyBody.includes(KEY)}）`);
+function canonical(url) {
+  if (typeof url !== "string" || !url.startsWith(`${origin}/`) || new URL(url).href !== url || /[?#]/.test(url)) {
+    throw new Error(`Invalid IndexNow URL: ${url}`);
   }
+  return url;
 }
 
-console.log(`准备提交 ${urlList.length} 个 URL 到 ${ENDPOINT}`);
-if (!SHOULD_SUBMIT) {
-  urlList.forEach((url) => console.log(`  ${url}`));
-  process.exit(0);
+function sitemap(xml) {
+  const urls = new Set();
+  for (const [, entry] of xml.matchAll(/<url>([\s\S]*?)<\/url>/g)) {
+    const loc = entry.match(/<loc>([^<]+)<\/loc>/)?.[1];
+    urls.add(canonical(loc?.trim()));
+  }
+  if (!/<urlset\b/.test(xml) || !/<\/urlset>\s*$/.test(xml) || !urls.has(`${origin}/`)
+      || urls.size !== (xml.match(/<url\b/g) || []).length
+      || urls.size !== (xml.match(/<loc\b/g) || []).length) {
+    throw new Error("Incomplete or duplicate sitemap entries");
+  }
+  return urls;
 }
 
-const response = await fetch(ENDPOINT, {
-  method: "POST",
-  headers: { "Content-Type": "application/json; charset=utf-8" },
-  body: JSON.stringify({ host: HOST, key: KEY, keyLocation: KEY_LOCATION, urlList }),
-});
-const text = (await response.text()).trim();
-console.log(`IndexNow 响应：${response.status} ${response.statusText}${text ? `\n${text}` : ""}`);
-if (response.status === 429) {
-  // 提交过于频繁：不重试，避免加重限流。
-  console.warn("被限流（429），本次跳过，明天再提交。");
-} else if (!response.ok) {
-  process.exitCode = 1;
+// Compare canonical addresses, not timestamps, positions or changing measurements.
+export function changedUrls(beforeXml, afterXml, paths = "") {
+  const before = sitemap(beforeXml);
+  const after = sitemap(afterXml);
+  const changed = new Set([...before, ...after].filter(url => before.has(url) !== after.has(url)));
+  for (const path of paths.split(/[\s,]+/).filter(Boolean)) {
+    const url = canonical(origin + path);
+    if (!after.has(url)) throw new Error(`Not in the new sitemap: ${path}`);
+    changed.add(url);
+  }
+  return [...changed].sort();
+}
+
+export async function submitIndexNow(urls, request = fetch) {
+  const urlList = [...new Set(urls.map(canonical))];
+  if (!urlList.length) return "IndexNow: no URL changes";
+  if (urlList.length > 10000) throw new Error("IndexNow batch exceeds 10000 URLs");
+  const verification = await request(keyLocation, { redirect: "error", signal: AbortSignal.timeout(30000) });
+  if (verification.status !== 200 || (await verification.text()).trim() !== key) {
+    throw new Error(`Live ownership key did not verify (HTTP ${verification.status}); no URLs submitted`);
+  }
+  const response = await request("https://api.indexnow.org/indexnow", {
+    method: "POST",
+    redirect: "error",
+    signal: AbortSignal.timeout(30000),
+    headers: { "Content-Type": "application/json; charset=utf-8" },
+    body: JSON.stringify({ host, key, keyLocation, urlList }),
+  });
+  if (![200, 202].includes(response.status)) throw new Error(`IndexNow rejected submission: HTTP ${response.status}`);
+  return `IndexNow HTTP ${response.status}: submitted ${urlList.length} URLs for ${host}`;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const [, , mode, file] = process.argv;
+  if (mode === "--plan") {
+    const live = await fetch(`${origin}/sitemap.xml?before=${process.env.GITHUB_RUN_ID}`, {
+      redirect: "error", signal: AbortSignal.timeout(20000),
+    });
+    if (live.status !== 200) throw new Error(`Live sitemap: HTTP ${live.status}`);
+    const urls = changedUrls(await live.text(), await readFile(file, "utf8"), process.env.INDEXNOW_PATHS);
+    if (urls.length) console.log(`urls=${JSON.stringify(urls)}`);
+  } else if (!mode || mode === "--dry-run") {
+    const xml = await readFile(new URL("../sitemap.xml", import.meta.url), "utf8");
+    console.log(`Dry run: ${sitemap(xml).size} canonical URLs; no submission`);
+  } else if (mode === "--submit") {
+    console.log(await submitIndexNow(JSON.parse(process.env.INDEXNOW_URLS || "[]")));
+  } else {
+    throw new Error("Use --plan <built sitemap> before deployment or --submit with INDEXNOW_URLS after deployment");
+  }
 }

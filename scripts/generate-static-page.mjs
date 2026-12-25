@@ -735,7 +735,7 @@ function renderOfferRow(offer, model, stats) {
 </tr>`;
 }
 
-const MODEL_FAQ_HEAD = "输入价和输出价要分开算：一次请求的费用 = 输入 tokens × 输入单价 + 输出 tokens × 输出单价。本页按输出价排序，因为长回答和编程任务里输出通常占大头，但短提问型任务应以输入价为主。";
+const MODEL_FAQ_HEAD = "表中单价为人民币元 / 百万 tokens。仅计输入和输出时，费用（元）=（输入 tokens × 输入单价 + 输出 tokens × 输出单价）÷ 1,000,000。例如输入单价 ¥2、输出单价 ¥8，输入 10,000 tokens、输出 2,000 tokens，费用为 ¥0.036。缓存、固定费用等按渠道规则另算。";
 
 function modelFaq(model, stats) {
   return [

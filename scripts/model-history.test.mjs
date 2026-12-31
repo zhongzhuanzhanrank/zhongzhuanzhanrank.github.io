@@ -47,7 +47,9 @@ test("fresh builds retain thin and missing model routes without resubmitting the
   await writeFile(join(root, "models/index.html"), legacy("minimax-h3"));
   const read = name => readFile(join(root, name), "utf8");
   const build = async (updatedDate, count) => {
-    const sites = [{ name: "测试站", url: "https://www.hvoyai.com/sites/example/", models: ["DeepSeek"], uptime: 99.9, latencyMs: 3450 }];
+    const sites = Array.from({ length: 51 }, (_, i) => ({
+      name: `测试站${i}`, url: `https://www.hvoyai.com/sites/example${i}/`, models: ["DeepSeek"], uptime: 99.9, latencyMs: 3450,
+    }));
     const models = [model("other", 3), model("never-published", 2)];
     if (count) models.push(model("minimax-h3", count));
     await writeFile(join(root, "data.json"), JSON.stringify({ updatedDate, generatedAt: `${updatedDate}T00:00:00Z`, sites }));
@@ -56,7 +58,8 @@ test("fresh builds retain thin and missing model routes without resubmitting the
     run();
     run("--check");
     const sitemap = await read("sitemap.xml");
-    assert.doesNotMatch(sitemap, /never-published/);
+    assert.doesNotMatch(sitemap, /never-published|\/page\//);
+    assert.match(await read("page/2/index.html"), /id="rank-51"/);
     assert.match(sitemap, /\/models\/minimax-h3\//);
     return { html: await read("models/minimax-h3/index.html"), sitemap };
   };

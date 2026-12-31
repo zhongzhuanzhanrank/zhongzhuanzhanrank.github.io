@@ -29,7 +29,7 @@ for name in tracked:
     if name != 'package.json' and re.search(r'\.(json|jsonl|bundle)(\.|$)', name, re.I):
         raise SystemExit(f'Unexpected snapshot in Git: {name}')
 
-# A page not in the current sitemap could be an obsolete, checked-in preview.
+# Only publish sitemap entries and the current ranking pages, not stale previews.
 routes = set()
 for loc in ET.parse(ROOT / 'sitemap.xml').findall('{*}url/{*}loc'):
     url = loc.text or ''
@@ -39,6 +39,12 @@ for loc in ET.parse(ROOT / 'sitemap.xml').findall('{*}url/{*}loc'):
     routes.add(path + 'index.html')
 if 'index.html' not in routes:
     raise SystemExit('Missing homepage')
+
+home = (ROOT / 'index.html').read_text(encoding='utf-8')
+pages = re.search(r'id="ranking-tools"[^>]*\bdata-pages="([1-9]\d*)"', home)
+if not pages:
+    raise SystemExit('Missing ranking page count')
+routes.update(f'page/{page}/index.html' for page in range(2, int(pages[1]) + 1))
 
 OUTPUT.mkdir()  # Never mix artifacts from different builds.
 for name in sorted(PUBLIC | routes):

@@ -6,7 +6,7 @@
 
 在仓库 Settings → Secrets and variables → Actions 添加 `EXPORT_DATA_API_KEY`（不含 `Bearer ` 前缀）。工作流每天北京时间 09:29、13:29、17:29、21:29 或手动选择 main 时运行，仅同步构建步骤接收密钥，原始输入不随页面发布。
 
-Pages 的 Source 选择 **GitHub Actions**。推送到 `main` 或定时、手动触发时，工作流先同步和校验，再运行 `python3 -I scripts/package-pages.py`，将 sitemap 中的页面与指定公开资源打包到新建的 `dist/` 目录。不会向仓库提交快照或每日生成物。
+Pages 的 Source 选择 **GitHub Actions**。推送到 `main` 或定时、手动触发时，工作流先同步和校验，再运行 `python3 -I scripts/package-pages.py`，将 sitemap 中的页面、首页标明的榜单分页和指定公开资源打包到新建的 `dist/` 目录。第 2 页起的榜单分页保留站内导航，不列入 sitemap。不会向仓库提交快照或每日生成物。
 
 ### 模型价格页保留规则
 

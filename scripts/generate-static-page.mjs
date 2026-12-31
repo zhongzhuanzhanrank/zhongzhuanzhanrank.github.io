@@ -26,7 +26,7 @@ const BAIDU_TONGJI_SCRIPT = [
 ].join("\n");
 const DATASET_DESCRIPTION = "本数据集整理 AI API 中转站的综合排名、名称、公开资料链接、成立日期、模型覆盖、在线率、平均延迟、用户评分、支付方式、退款与发票政策，用于帮助开发者比较候选服务。缺失字段保留为空；排行榜仅供信息检索和初步筛选，正式使用前应独立核验站点状态、计费规则与数据处理政策。";
 const PAGE_SIZE = 50;
-// 保留全部分页可收录（index,follow）并写入 sitemap，承接排名 101–1095 名具体站点名称的长尾搜索流量。
+// 榜单分页保留 index,follow 和站内导航，仅首页列入 sitemap。
 const SITE_NAME = "中转站排行";
 const UTM_SOURCE = "zhongzhuanzhanrank";
 const LLMS_PATH = path.join(ROOT, "llms.txt");
@@ -969,12 +969,9 @@ function verifyModelPages(entries, models) {
   if (models.length !== entries.length) throw new Error("模型页数量与价格数据不一致");
 }
 
-function renderSitemap(totalPages, updatedDate, activeTopics, models, archived) {
+function renderSitemap(updatedDate, activeTopics, models, archived) {
   const urls = [
-    ...Array.from({ length: totalPages }, (_, index) => ({
-      loc: `${ORIGIN}${pagePath(index + 1)}`,
-      priority: index === 0 ? "1.0" : index === 1 ? "0.6" : "0.5",
-    })),
+    { loc: `${ORIGIN}/`, priority: "1.0" },
     ...activeTopics.map((topic) => ({ loc: `${ORIGIN}/${topic.slug}/`, priority: "0.9" })),
     { loc: `${ORIGIN}/models/`, priority: "0.9" },
     ...models.map(({ slug }) => ({ loc: `${ORIGIN}/models/${slug}/`, priority: "0.8" })),
@@ -1020,12 +1017,10 @@ ${top}
 `;
 }
 
-function verifySitemap(sitemap, totalPages, activeTopics = TOPICS, modelSlugs = []) {
+function verifySitemap(sitemap, activeTopics = TOPICS, modelSlugs = []) {
   const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => match[1]);
   if (!locs.length) throw new Error("sitemap 为空");
-  for (let page = 1; page <= totalPages; page += 1) {
-    if (!locs.includes(`${ORIGIN}${pagePath(page)}`)) throw new Error(`sitemap 缺少第 ${page} 页`);
-  }
+  if (locs.some(url => url.startsWith(`${ORIGIN}/page/`))) throw new Error("sitemap 不应包含榜单分页");
   for (const topic of activeTopics) {
     if (!locs.includes(`${ORIGIN}/${topic.slug}/`)) throw new Error(`sitemap 缺少专题 ${topic.slug}`);
   }
@@ -1190,7 +1185,11 @@ async function checkOutput() {
   const count = Math.ceil(total / PAGE_SIZE);
   const topics = TOPICS.filter((topic) => paths.includes(`/${topic.slug}/`));
   const slugs = paths.flatMap((url) => url.match(/^\/models\/([^/]+)\/$/)?.[1] ?? []);
-  verifySitemap(sitemap, count, topics, slugs);
+  verifySitemap(sitemap, topics, slugs);
+  if (Number(home.match(/id="ranking-tools"[^>]*\bdata-pages="(\d+)"/)?.[1]) !== count) {
+    throw new Error("首页分页数与榜单总数不一致");
+  }
+  for (let page = 2; page <= count; page += 1) paths.push(pagePath(page));
   const { entries } = readModelIndex(await readFile(MODEL_INDEX_PATH, "utf8"));
   if (entries.size !== slugs.length || slugs.some(slug => !entries.has(slug))) throw new Error("模型汇总表与 sitemap 不一致");
   verifyLlmsTxt(llms, topics, slugs);
@@ -1253,13 +1252,13 @@ async function main() {
   }));
   const archivePages = archived.map(model => ({ model, html: renderArchivedModel(model, assetVersion) }));
   const modelsIndexHtml = renderModelsIndex({ models, archived, updatedDate, assetVersion });
-  const sitemap = renderSitemap(totalPages, updatedDate, activeTopics, models, archived);
+  const sitemap = renderSitemap(updatedDate, activeTopics, models, archived);
   const llmsTxt = renderLlmsTxt(sites, updatedDate, activeTopics, models);
   verifyPages(pages, sites.length, sites);
   verifyDatasetStructuredData(pages[0]);
   pages.forEach((html, index) => verifyItemList(html, `第 ${index + 1} 页`));
   verifyTopicPages(topicPages);
-  verifySitemap(sitemap, totalPages, activeTopics, modelSlugs);
+  verifySitemap(sitemap, activeTopics, modelSlugs);
   verifyLlmsTxt(llmsTxt, activeTopics, modelSlugs);
   verifyModelPages(modelPages, models);
   verifyModelsIndex(modelsIndexHtml);
